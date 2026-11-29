@@ -98,8 +98,8 @@ regime-qualified AIF search into global SOTA language.
   (`python -m gnn.importers check --repo . --require-pointer --workflow
   .github/workflows/ci.yml --job gnn-conformance`) and `tests/test_gnn_spec.py`
   offline on the clean PR head, and fails on a reader finding or a skipped
-  parser test. The pin is GNN v5.2.1
-  (`c0becd6aa1bf55e5b865c2fb96ae121232f2c6ca`), advanced from v5.0.3
+  parser test. The pin is GNN v5.3.0
+  (`8db7dab691a9707854f7aa9622b3e2c269383332`), advanced from v5.0.3
   (`8f293d9ba810e6eda5c09842d9c7ed9ffa5f92c1`). Retain the successful
   source-bound receipt and zero-skip report.
   Plan and apply `github-status` through GitVault using the mapped
