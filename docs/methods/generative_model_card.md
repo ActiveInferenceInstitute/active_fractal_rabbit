@@ -33,7 +33,7 @@ builders, so the specs do not declare fitted constants. Each spec's
 builders start from (the smoothing floor plus the uniform or degenerate slices),
 and learning overrides them. The upstream revision the specs are validated
 against is pinned in `.github/gnn-pin.json` and `models/README.md`; the pin is
-GNN v5.2.0 (`4a7cccce6d4d7cb483f00323ec5cdd79300f3464`), advanced from v5.0.3
+GNN v5.2.1 (`c0becd6aa1bf55e5b865c2fb96ae121232f2c6ca`), advanced from v5.0.3
 (`8f293d9ba810e6eda5c09842d9c7ed9ffa5f92c1`) when the shared reader was adopted.
 
 ## `single_factor_reference` Defines the Baseline POMDP
