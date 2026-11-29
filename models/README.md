@@ -48,9 +48,9 @@ its virtualenv is absent.
 
 - Upstream repository:
   `https://github.com/ActiveInferenceInstitute/Generalized_Notation_Notation.git`
-- Pinned tag: `v5.2.0`
-- Pinned revision: `4a7cccce6d4d7cb483f00323ec5cdd79300f3464` (the commit the
-  `v5.2.0` tag dereferences to)
+- Pinned tag: `v5.2.1`
+- Pinned revision: `c0becd6aa1bf55e5b865c2fb96ae121232f2c6ca` (the commit the
+  `v5.2.1` tag dereferences to)
 - Upstream version: `5.1.0`
 - Pinned on: `2026-11-12`
 - Previous pin: GNN v5.0.3 (`8f293d9ba810e6eda5c09842d9c7ed9ffa5f92c1`)
