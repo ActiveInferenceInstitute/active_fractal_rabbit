@@ -56,10 +56,11 @@ declarations.
 - Step: `./run.sh gnn`, the same arm documented in
   [`docs/RUN_GUIDE.md`](../docs/RUN_GUIDE.md)
 
-The job is an optional hosted signal. The required status on `main` is the
-commit status `gnn conformance (local)`, published from a source-bound local run
-as described in [`README.md`](../README.md#required-local-gnn-check); the two
-names are deliberately distinct.
+The job is an optional hosted signal. Publish the source-bound local result
+under `gnn conformance (local)` by following the
+[local verification instructions](../README.md#required-local-gnn-check).
+The observed GitHub rules and pending enforcement decision are recorded in the
+[status context record](../docs/todo/required-gnn-status-context-alignment.md).
 
 ## Local arm
 
