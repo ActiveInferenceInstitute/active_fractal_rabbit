@@ -6,55 +6,37 @@ Top-level signpost phrase: GNN status context mismatch
 
 ## Current Evidence
 
-`README.md` ("Required local GNN check") states that "the `main` ruleset
-requires `gnn conformance (local)` on the current pull request head" and that
-the hosted `gnn conformance (pinned)` job is "a separate, optional signal".
-`.github/GNN.md` ("Hosted job") repeats the same split: "The job is an optional
-hosted signal. The required status on `main` is the commit status `gnn
-conformance (local)`".
+On November 29, 2026 (Pacific time), GitHub reported an active
+`require-pr-check` ruleset with an empty `rules` array. The effective `main`
+rules covered deletion and non-fast-forward updates. The classic protection
+record showed status check enforcement off with empty `checks` and `contexts`
+arrays. GitHub enforced neither GNN context on `main` at that readback.
+[Ruleset 26570052](https://api.github.com/repos/ActiveInferenceInstitute/active_fractal_rabbit/rulesets/26570052) ·
+[Effective main rules](https://api.github.com/repos/ActiveInferenceInstitute/active_fractal_rabbit/rules/branches/main) ·
+[Main branch record](https://api.github.com/repos/ActiveInferenceInstitute/active_fractal_rabbit/branches/main)
 
-The live ruleset says otherwise. `gh api
-repos/ActiveInferenceInstitute/active_fractal_rabbit/rulesets/26570052` returns
-the active branch ruleset `require-pr-check` whose single rule is
-`required_status_checks` with context `gnn conformance (pinned)` — the hosted
-Actions job, not the local commit status. That context is a job in
-`.github/workflows/ci.yml`, so it can only report while GitHub Actions runs
-jobs for this repository.
+The earlier record named the hosted `gnn conformance (pinned)` context during
+the shared-reader cutover in PR #24. The corresponding Actions run failed
+before creating any jobs. [Cutover PR](https://github.com/ActiveInferenceInstitute/active_fractal_rabbit/pull/24) ·
+[Historical run](https://github.com/ActiveInferenceInstitute/active_fractal_rabbit/actions/runs/43280673571)
 
-It does not. Run `43280673571` for the merge commit `3803a29` (the GNN cutover,
-PR #24) concluded `failure` with no jobs created, and `gh api
-repos/ActiveInferenceInstitute/active_fractal_rabbit/commits/main/status`
-reports `total_count: 0` — the tree merged with neither the required hosted
-context nor the documented local one present. `branches/main/protection`
-returns `Branch not protected`; the enforcement lives entirely in the ruleset.
-
-The consequence is concrete: the check the repository enforces cannot turn
-green, while the check the repository documents is not enforced.
+Contributors still run the GNN gate on the exact PR head and use the
+source-bound local result. The project guide documents the local context
+`gnn conformance (local)`, the GitVault receipt and publication procedure,
+and the optional hosted check. [Local GNN gate](../../README.md#required-local-gnn-check)
 
 ## Blocked And Unblocked Conditions
 
-Blocked on Institute GitHub organization administration. Changing a repository
-ruleset requires admin rights on the repository; PR authors cannot edit
-`ruleset 26570052`.
-
-Unblocks when an administrator sets the `require-pr-check` required context to
-`gnn conformance (local)`, or when the organization re-enables Actions billing
-and the maintainers instead decide the hosted job is the required signal.
-
-The in-repository-only alternative — rewording `README.md` and `.github/GNN.md`
-to say the hosted job is required — is not an acceptable substitute: with
-Actions billing-locked org-wide, it would document a check that cannot run and
-would discard the offline, source-bound signal the pin exists to protect.
+An Institute repository administrator owns the ruleset decision and must
+configure any enforced check. The intended context for the offline gate is
+`gnn conformance (local)`.
 
 ## Implementation Scope
 
-After the ruleset edit, confirm the live context with `gh api
-repos/ActiveInferenceInstitute/active_fractal_rabbit/rulesets/26570052 --jq
-'.rules[].parameters.required_status_checks[].context'`, publish
-`gnn conformance (local)` from a source-bound local `./run.sh gnn` run as
-`README.md` describes under "Publish the local GNN result", and re-read the
-`main` branch rule statements in `README.md`, `.github/GNN.md`, and
-`docs/RUN_GUIDE.md` so all three name the same enforced context.
+If an administrator enables the local context, confirm that it appears in the
+effective `main` rules. Use the existing GitVault procedure for submitting the
+source-bound result and verify that GitHub lists the context among the passing
+required checks on the same PR head. [Publication procedure](../../README.md#publish-the-local-gnn-result)
 
 ## Non-Goals
 

@@ -76,10 +76,11 @@ and shape, the `.github/GNN.md` pointer, and spec syntax. The same arm then
 runs `tests/test_gnn_spec.py` with zero skips for the model-declaration
 semantics the reader does not check. The active release and source revision
 are recorded in [the machine-readable pin](../.github/gnn-pin.json). See
-[the conformance pointer](../.github/GNN.md) for the hosted job key and
-display name, and the difference between the hosted
-`gnn conformance (pinned)` job and the required `gnn conformance (local)`
-commit status.
+[the conformance pointer](../.github/GNN.md) for the hosted
+`gnn conformance (pinned)` job and the local result's
+`gnn conformance (local)` commit status. See the
+[status context record](todo/required-gnn-status-context-alignment.md) for the
+observed GitHub rules and pending enforcement decision.
 
 ## Manuscript numbers and render path
 
