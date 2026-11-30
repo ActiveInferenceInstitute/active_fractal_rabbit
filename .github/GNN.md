@@ -20,11 +20,11 @@ environment. The pin is the gate; it is never a convenience input.
 - Spec directory: `models/`
 - Claim boundary: `synthetic-only`
 
-The pin advanced from GNN v5.0.3
+The original shared-reader cutover advanced the pin from GNN v5.0.3
 (`8f293d9ba810e6eda5c09842d9c7ed9ffa5f92c1`) to v5.1.0
 (`75c834bd8519dc7b5adc4d24f16bf393cfd1ecdf`), the first release that ships
-`src/gnn/importers.py`. The old revision carried the local reader this change
-deletes; the new revision supplies the shared reader the arm calls.
+`src/gnn/importers.py`. The current pin above supplies the reader and parser
+from the same source revision.
 
 ## The shared reader
 
