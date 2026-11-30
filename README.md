@@ -129,12 +129,16 @@ uv run python scripts/02_run_pipeline.py --config configs/fractalrabbit_external
 
 ## Required local GNN check
 
-The `main` ruleset requires `gnn conformance (local)` on the current pull
-request head. The hosted `gnn conformance (pinned)` job in
-[CI](.github/workflows/ci.yml) is a separate, optional signal. The local
-gate runs offline when `GNN_CHECKOUT` names a prepared checkout at the pin;
-otherwise it clones the pinned tag. Publishing the result uses GitHub's
-commit-status API without starting an Actions job.
+Run `./run.sh gnn` on the exact pull request head before merging. Publish the
+source-bound result under `gnn conformance (local)` through the GitVault
+procedure below. The hosted `gnn conformance (pinned)` CI job is optional.
+GitHub's branch rules currently require no GNN status context. The observed
+rules and pending enforcement decision are recorded in the
+[status context record](docs/todo/required-gnn-status-context-alignment.md).
+
+The local gate runs offline when `GNN_CHECKOUT` names a prepared checkout at
+the pin. Otherwise it clones the pinned revision. Publishing the result uses
+GitHub's commit-status API without starting an Actions job.
 
 Start in a clean detached validation checkout of the live PR head. In
 GitVault, prepare the checkout under its repository admission rules. With
@@ -212,8 +216,8 @@ confirmation=$(printf '%s\n' "$plan" | jq -er .confirmation)
 
 Review the repository, commit, context, and exact confirmation phrase in the
 plan. In the same shell, recheck the live PR head before applying. Confirm
-that GitHub reports the local context as a passing required check. A new head
-needs a fresh run and publication.
+that GitHub reports the local context as passing on that exact commit. A new
+head needs a fresh run and publication.
 
 ```sh
 test "$(gh pr view "$PR_NUMBER" --repo "$repo" --json headRefOid --jq .headRefOid </dev/null)" = "$tested_head"
@@ -222,6 +226,12 @@ gh api "repos/$repo/commits/$tested_head/status" </dev/null |
   jq -e --arg head "$tested_head" --arg context "$context" '
     .sha == $head and any(.statuses[]; .context == $context and .state == "success")'
 test "$(gh pr view "$PR_NUMBER" --repo "$repo" --json headRefOid --jq .headRefOid </dev/null)" = "$tested_head"
+```
+
+If GitHub is configured to require the local context, verify the passing
+required check too:
+
+```sh
 gh pr checks "$PR_NUMBER" --repo "$repo" --required --json name,bucket </dev/null |
   jq -e --arg context "$context" 'any(.[]; .name == $context and .bucket == "pass")'
 ```

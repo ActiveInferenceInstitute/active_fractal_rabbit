@@ -107,6 +107,7 @@ def _materialize_release_inputs(root: Path) -> None:
         target = root / name
         if target.is_symlink():
             target.unlink()
+        if not target.exists():
             shutil.copytree(PROJECT_ROOT / name, target)
     for name in (
         "README.md",
