@@ -91,7 +91,7 @@ regime-qualified AIF search into global SOTA language.
 - Green project gate: `./run.sh all`. Each arm is separately runnable
   (`lint`, `test`, `test-full`, `docs`, `gnn`); CI calls the same arms. See
   [`docs/RUN_GUIDE.md`](docs/RUN_GUIDE.md).
-- Required PR status on `main` is `gnn conformance (local)`. Follow the
+- Run the local GNN gate on the exact PR head before merging. Follow the
   [local GNN run and publication instructions](README.md#required-local-gnn-check).
   The gate is `./run.sh gnn`, which materializes the parser checkout bound by
   [the GNN pin](.github/gnn-pin.json), runs the adopted shared reader
@@ -102,12 +102,13 @@ regime-qualified AIF search into global SOTA language.
   (`8db7dab691a9707854f7aa9622b3e2c269383332`), advanced from v5.0.3
   (`8f293d9ba810e6eda5c09842d9c7ed9ffa5f92c1`). Retain the successful
   source-bound receipt and zero-skip report.
-  Plan and apply `github-status` through GitVault using the mapped
-  Institute identity. Verify `gnn conformance (local)` is green in the PR's
-  required checks and that the head still matches the receipt. Rerun the gate
-  for a new head. The hosted `gnn conformance (pinned)` job is optional. See
-  [the publication workflow](README.md#publish-the-local-gnn-result) and
-  [the hosted job record](.github/GNN.md).
+  Publish `gnn conformance (local)` through GitVault using the mapped
+  Institute identity. Verify that the published status names the tested head.
+  Rerun the gate for a new head. The hosted `gnn conformance (pinned)` job is
+  optional. The existing branch rules and pending enforcement decision are
+  recorded in the [status context record](docs/todo/required-gnn-status-context-alignment.md).
+  See the [publication workflow](README.md#publish-the-local-gnn-result) and
+  [hosted job record](.github/GNN.md).
 - Render from the sibling `template` checkout (`$TEMPLATE_REPO_ROOT`):
 
 ```bash

@@ -46,33 +46,25 @@ its virtualenv is absent.
 
 ## Upstream pin
 
-- Upstream repository:
-  `https://github.com/ActiveInferenceInstitute/Generalized_Notation_Notation.git`
-- Pinned tag: `v5.3.0`
-- Pinned revision: `8db7dab691a9707854f7aa9622b3e2c269383332` (the commit the
-  `v5.3.0` tag dereferences to)
-- Upstream version: `5.1.0`
-- Pinned on: `2026-11-12`
-- Previous pin: GNN v5.0.3 (`8f293d9ba810e6eda5c09842d9c7ed9ffa5f92c1`)
+[The machine-readable pin](../.github/gnn-pin.json) records the release tag,
+source revision, package version, and record date. [The conformance pointer](../.github/GNN.md#canonical-pin)
+shows those coordinates alongside the gate that reads them. Consult the
+[upstream syntax reference](https://github.com/ActiveInferenceInstitute/Generalized_Notation_Notation/blob/8db7dab691a9707854f7aa9622b3e2c269383332/docs/gnn/reference/gnn_syntax.md)
+from that source revision.
 
-The machine-readable copy of this pin is `.github/gnn-pin.json`. The adopted
-shared reader (`python -m gnn.importers check --repo . --require-pointer
---workflow .github/workflows/ci.yml --job gnn-conformance`) owns pin discovery,
-pin and pointer validation, and spec syntax. The `./run.sh gnn` arm runs it
-after materializing the pinned revision. When the checkout is present,
-`tests/test_gnn_spec.py` also runs the upstream validator against these files
-and compares the parsed structure with the in-code declarations. The syntax
-authority is `docs/gnn/gnn_syntax.md` in that checkout. Re-validation runs the upstream validator against these files:
+Run the model checks from this repository root:
 
 ```bash
-cd <Generalized_Notation_Notation checkout>
-.venv/bin/python -m gnn.cli validate <active_fractal_rabbit>/models/single_factor_reference.gnn.md --strict
-.venv/bin/python -m gnn.cli validate <active_fractal_rabbit>/models/factorial_latent_mode.gnn.md --strict
+./run.sh gnn
 ```
 
-`tests/test_gnn_spec.py` runs those commands when the checkout is present
-(sibling directory `Generalized_Notation_Notation`, or `$GNN_CHECKOUT`) and
-skips cleanly with an explicit reason when it is absent.
+The gate prepares the pinned checkout, runs the shared reader to validate the
+pin, pointer, and both declared specifications, then runs
+[`tests/test_gnn_spec.py`](../tests/test_gnn_spec.py). Those tests run the pinned
+validator and compare the parsed structure with the in-code declarations.
+The gate requires a nonempty suite with zero skips. For offline execution, set
+`GNN_CHECKOUT` to a prepared clean checkout at the pinned revision. See the
+[GNN conformance arm](../docs/RUN_GUIDE.md#gnn-conformance-arm).
 
 ## Claim boundary
 
