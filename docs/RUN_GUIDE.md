@@ -21,6 +21,12 @@ into prose.
 `./run.sh --list` prints the measurable arm names; `./run.sh --help` prints the
 arm list and the absent-arm rationale.
 
+The interpreter is pinned by `.python-version` to the same CPython minor that CI
+installs (`python-version` in `.github/workflows/ci.yml`). Keep the two equal:
+without the pin, `uv` picks the newest installed interpreter, and a newer CPython
+than the locked wheels support (for example `jaxlib` on 3.15) makes
+`uv sync --frozen` fail.
+
 CI uses two jobs: `gate` (display name `gate (lint, tests, docs)`) runs the
 first four arms after one `uv sync --frozen --extra dev`, and `gnn-conformance`
 (display name `gnn conformance (pinned)`) runs `./run.sh gnn` in its own job
