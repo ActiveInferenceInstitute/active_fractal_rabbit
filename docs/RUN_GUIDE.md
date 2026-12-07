@@ -6,6 +6,11 @@ Measured wall times live in the generated
 [`_generated/gate-timings.md`](_generated/gate-timings.md); do not copy them
 into prose.
 
+Hosted GitHub Actions is currently unavailable for the Institute's GitHub
+organization, so the CI workflow does not run. Until it returns, the evidence
+for a change is `./run.sh all` run locally on the exact PR head; the CI columns
+below describe where each arm runs once hosted Actions is back.
+
 ## Arms
 
 | Arm | Command | What it runs | CI step |
