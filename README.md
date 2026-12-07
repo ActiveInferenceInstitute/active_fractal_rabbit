@@ -157,8 +157,8 @@ export GNN_CHECKOUT
 ```
 
 The arm reads [`.github/gnn-pin.json`](.github/gnn-pin.json) (now GNN
-v5.4.0, `e2bba8ae2bb5c656558a59cfa5927229f3f4e436`; previously v5.0.3,
-`8f293d9ba810e6eda5c09842d9c7ed9ffa5f92c1`), requires a checkout whose `HEAD`
+v6.0.0, `574a43ed25670d52e1e6c0a8418ab25cb2f47041`; previously v5.4.0,
+`e2bba8ae2bb5c656558a59cfa5927229f3f4e436`), requires a checkout whose `HEAD`
 is the recorded revision and whose worktree is clean, and installs that
 checkout with its own uv version and lock. It then runs the shared reader
 (`python -m gnn.importers check --repo . --require-pointer --workflow
