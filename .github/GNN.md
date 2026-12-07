@@ -12,11 +12,11 @@ environment. The pin is the gate; it is never a convenience input.
 - Schema: `gnn-importer-pin/v1`
 - Upstream repository:
   `https://github.com/ActiveInferenceInstitute/Generalized_Notation_Notation.git`
-- Tag: `v5.4.0`
-- Revision: `e2bba8ae2bb5c656558a59cfa5927229f3f4e436` (the commit the tag
+- Tag: `v6.0.0`
+- Revision: `574a43ed25670d52e1e6c0a8418ab25cb2f47041` (the commit the tag
   dereferences to)
-- Upstream version: `5.4.0`
-- Pinned and recorded on: `2026-11-30`
+- Upstream version: `6.0.0`
+- Pinned and recorded on: `2026-12-06`
 - Spec directory: `models/`
 - Claim boundary: `synthetic-only`
 
