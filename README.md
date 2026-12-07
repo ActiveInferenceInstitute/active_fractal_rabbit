@@ -115,7 +115,9 @@ writes `output/data/manuscript_variables.json` and the token-resolved
 `output/manuscript/` tree; the render then reads that tree with
 `--skip-manuscript-hydration` because the template's hydration subprocess
 rejects a symlinked project slot. `./run.sh` is the
-single gate entry point; each arm is one command and CI calls the same arm. See
+single gate entry point; each arm is one command and CI calls the same arm.
+Hosted GitHub Actions is currently unavailable for the organization, so run
+`./run.sh all` locally on the exact PR head; that run is the evidence. See
 [`docs/RUN_GUIDE.md`](docs/RUN_GUIDE.md) for the arm list and
 [`docs/_generated/gate-timings.md`](docs/_generated/gate-timings.md) for the
 measured wall time per arm on the current host.

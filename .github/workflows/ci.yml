@@ -12,6 +12,12 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
+# Hosted GitHub Actions is currently unavailable for the ActiveInferenceInstitute
+# organization (billing lock), so this workflow does not run. The evidence for a
+# change is the local gate on the exact PR head: `./run.sh all` (lint, test,
+# test-full, docs, gnn). The workflow is kept so it resumes unchanged when hosted
+# Actions returns.
+#
 # Every step below calls ./run.sh, the single gate entry point documented in
 # docs/RUN_GUIDE.md. The commands are not repeated here, so a local arm and its
 # CI step cannot drift apart. The gate job installs the locked environment once

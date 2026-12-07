@@ -89,7 +89,9 @@ regime-qualified AIF search into global SOTA language.
 ## Verification
 
 - Green project gate: `./run.sh all`. Each arm is separately runnable
-  (`lint`, `test`, `test-full`, `docs`, `gnn`); CI calls the same arms. See
+  (`lint`, `test`, `test-full`, `docs`, `gnn`); CI calls the same arms. Hosted
+  GitHub Actions is currently unavailable for the organization, so this local
+  run on the exact PR head is the evidence for a change. See
   [`docs/RUN_GUIDE.md`](docs/RUN_GUIDE.md).
 - Run the local GNN gate on the exact PR head before merging. Follow the
   [local GNN run and publication instructions](README.md#required-local-gnn-check).
