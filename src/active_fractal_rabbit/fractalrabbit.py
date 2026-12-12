@@ -219,6 +219,19 @@ class FractalRabbitRunner:
                 "Cached source is dirty; preserve and resolve local changes"
             )
 
+    def _build_source_changes(self, checkout: Path) -> str:
+        """Check the private build tree outside Maven's generated class files."""
+        return self._git(
+            "status",
+            "--porcelain=v1",
+            "--untracked-files=no",
+            "--",
+            ".",
+            ":(exclude,glob)target/classes/**/*.class",
+            ":(exclude,glob)target/test-classes/**/*.class",
+            cwd=checkout,
+        )
+
     def prepare(self) -> FractalRabbitBuild:
         """Build a fresh private checkout and return its observed executable identity."""
 
@@ -261,9 +274,12 @@ class FractalRabbitRunner:
                 text=True,
             )
             self._git("checkout", "--detach", commit, cwd=checkout)
-            if self._git("rev-parse", "HEAD", cwd=checkout) != commit:
+            if (
+                self._git("rev-parse", "HEAD", cwd=checkout) != commit
+                or self._git("rev-parse", "HEAD^{tree}", cwd=checkout) != tree
+            ):
                 raise FractalRabbitUnavailable(
-                    "Private build checkout has the wrong HEAD"
+                    "Private build checkout has the wrong commit or tree"
                 )
             subprocess.run(
                 list(maven_argv),
@@ -275,14 +291,25 @@ class FractalRabbitRunner:
             if (
                 self._git("rev-parse", "HEAD", cwd=checkout) != commit
                 or self._git("rev-parse", "HEAD^{tree}", cwd=checkout) != tree
-                or self._git(
-                    "status", "--porcelain=v1", "--untracked-files=no", cwd=checkout
-                )
+                or self._build_source_changes(checkout)
             ):
                 raise FractalRabbitUnavailable(
                     "Build changed its tracked source identity"
                 )
-            candidates = list((checkout / "target").glob("*jar-with-dependencies*.jar"))
+            self._admit_source()
+            if (
+                self._git("rev-parse", "HEAD") != commit
+                or self._git("rev-parse", "HEAD^{tree}") != tree
+            ):
+                raise FractalRabbitUnavailable(
+                    "Cached source commit or tree changed during the build"
+                )
+            target = checkout / "target"
+            if target.is_symlink() or not target.is_dir():
+                raise FractalRabbitUnavailable(
+                    "Build target is not a regular directory"
+                )
+            candidates = list(target.glob("*jar-with-dependencies*.jar"))
             if len(candidates) != 1:
                 raise FractalRabbitUnavailable(
                     f"Expected one freshly built dependency jar, found {len(candidates)}"

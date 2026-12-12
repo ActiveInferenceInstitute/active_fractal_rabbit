@@ -123,6 +123,46 @@ def _transport(
     return runner, old_jar, calls
 
 
+def test_private_build_checks_tracked_source_outside_compiled_classes(tmp_path):
+    _, config = _config(tmp_path)
+    runner = boundary.FractalRabbitRunner(config.fractalrabbit)
+    checkout = tmp_path / "checkout"
+    checkout.mkdir()
+    generated = (
+        checkout / "target/classes/simulators/SporadicReporter.class",
+        checkout / "target/test-classes/utilityTests/IrregularBinTest.class",
+    )
+    source = checkout / "pom.xml"
+    tracked_target = checkout / "target/retained-input.txt"
+    for path in (*generated, source, tracked_target):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(b"tracked fixture")
+    runner._git("init", "--quiet", cwd=checkout)
+    runner._git("add", ".", cwd=checkout)
+    runner._git(
+        "-c",
+        "user.name=Build fixture",
+        "-c",
+        "user.email=build-fixture@example.invalid",
+        "commit",
+        "--quiet",
+        "-m",
+        "Track build inputs and earlier class outputs",
+        cwd=checkout,
+    )
+
+    generated[0].write_bytes(b"new compiled fixture")
+    generated[1].unlink()
+    assert not runner._build_source_changes(checkout)
+
+    source.write_bytes(b"unexpected POM change")
+    tracked_target.write_bytes(b"unexpected target input change")
+    changes = runner._build_source_changes(checkout)
+    assert "pom.xml" in changes
+    assert "target/retained-input.txt" in changes
+    assert all(path.name not in changes for path in generated)
+
+
 @pytest.mark.parametrize("dirty", [" M pom.xml", "M  pom.xml", "?? new.java"])
 def test_scope23_contract_dirty_sources_refuse_before_build(
     tmp_path, monkeypatch, dirty
