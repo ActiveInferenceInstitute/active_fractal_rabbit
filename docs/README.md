@@ -98,3 +98,11 @@ Each brief below carries its source task id and acceptance gates; the table in
 - [`todo/learned-active-inference-candidate-models.md`](todo/learned-active-inference-candidate-models.md)
 - [`todo/sota-promotion-claim-lock.md`](todo/sota-promotion-claim-lock.md)
 - [`todo/consented-empirical-benchmark-execution-blocked.md`](todo/consented-empirical-benchmark-execution-blocked.md)
+
+## Can missing reports mimic a change in movement?
+
+Begin with the
+[partial-observation comparisons](manuscript/03a_results_partial_observability_and_model_comparison.md)
+and hold the synthetic trajectory fixed while varying which waypoints are visible. Use
+the [null hierarchy](manuscript/03b_results_null_hierarchy_and_multiplicity.md) to
+decide which contrast addresses reporting bias before interpreting location error.
