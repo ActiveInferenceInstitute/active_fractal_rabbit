@@ -1,14 +1,32 @@
 # Claim Ledger: Every Manuscript Claim Gets an Evidence Type {#sec:claim-ledger}
 
-This ledger ties manuscript-level claims to the evidence type that supports them.
-It is intentionally lightweight: claims that require empirical mobility evidence
-are marked as limitations rather than inferred from the fixture lane. The
-publication verifier requires the [render manifest](../../output/render_manifest.json)
-and [release manifest](../../output/release_manifest.json) after typesetting.
-The fixture audit runs before those files are generated. The optional external
-lane records [simulator provenance](../../output/runs/fractalrabbit_external/provenance_manifest.json)
-and a [replicate summary](../../output/runs/sensitivity_summary_external.json)
-when that lane runs. The fixture audit requires neither external artifact.
+Each row identifies the evidence for a manuscript claim. The fixture study
+uses synthetic observations. Claims about empirical mobility remain open.
+
+## When the evidence becomes available
+
+All paths in this section are relative to the generated `output/` directory.
+The links point to tracked instructions and programs so a reader can inspect
+the checks before generating any data.
+
+1. **Fixture study.** Run `uv run python scripts/07_run_full_study.py --lane fixture`
+   from the repository root. The [study driver](../../scripts/07_run_full_study.py)
+   checks the files cited in the rows below before typesetting. Repeat this
+   check with `uv run python scripts/12_check_claim_ledger_artifacts.py`.
+2. **Publication.** Follow the [render instructions](../guides/quickstart.md)
+   in the sibling template checkout. Back in this project, run
+   `uv run python scripts/29_finalize_publication_package.py`. The
+   [finalizer](../../scripts/29_finalize_publication_package.py) records
+   `render_manifest.json` and checks `release_manifest.json`. Repeat with
+   `--verify-only` to check the finished package.
+3. **Optional simulator study.** Prepare the [external simulator](../guides/external_lane.md)
+   and run `uv run python scripts/07_run_full_study.py --lane both`.
+   Inspect `runs/fractalrabbit_external/provenance_manifest.json` and
+   `runs/sensitivity_summary_external.json` from that run before citing
+   external replicates. These simulator results remain synthetic.
+
+The fixture check requires neither the two publication manifests nor the
+two simulator records. Each becomes relevant at its own stage.
 
 ## Evidence Rows Bind Claims to Sources
 
