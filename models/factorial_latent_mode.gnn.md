@@ -50,9 +50,9 @@ A_report_burst[2,3,type=float]
 A_cell_delta[2,3,type=float]
 A_return_flag[2,3,type=float]
 
-# Transition matrices, one per factor: B[size, size, n_controls].
-B_cell[16,16,2,type=float]
-B_movement_mode[3,3,2,type=float]
+# Transition matrices, one per factor: B[next state, ordered previous parents..., control].
+B_cell[16,16,3,2,type=float]
+B_movement_mode[3,3,3,2,type=float]
 B_cognitive_proxy_mode[3,3,2,type=float]
 
 # Log-preference vectors, one per modality.
@@ -145,7 +145,7 @@ Every A/B/D entry starts on the smoothing floor 0.05 plus unit included-row coun
 #   A_report_burst 1/2 = 0.5, A_cell_delta 1/2 = 0.5, A_return_flag 1/2 = 0.5.
 
 # B_cell uses the cell controls (empirical_continuation, high_entropy_exploration):
-#   control 0: (0.05 + count[s', movement, cell]) / column sum
+#   control 0: (0.05 + count[s', cell, movement]) / column sum
 #   control 1: uniform 1/16 = 0.0625 per column
 
 # B_movement_mode and B_cognitive_proxy_mode use the factor controls

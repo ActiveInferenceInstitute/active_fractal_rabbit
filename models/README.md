@@ -7,6 +7,20 @@ and their cardinalities, observation modalities and their cardinalities, the
 `A` (likelihood) and `B` (transition) factor-dependency structure, the control
 cardinalities, and whether the conditional-independence approximation applies.
 
+## Reading a coupled transition
+
+The first axis of each transition tensor identifies the next state of the
+target factor. Each incoming hidden-state edge contributes a previous-state
+axis in the order recorded in `Connections`. The last axis selects the control.
+For example, `B_cell` in the factorial model conditions on the previous
+cell and the previous movement mode. The reference model conditions only on
+the previous cell. Dropping the movement axis changes the model, even when a
+parser can still recover the dependency graph.
+
+The local loader checks every declared axis. The parser test compares the
+pinned reader's dimensions with both dependency lists. The fixture test
+also checks the shapes and parent order of the learned native tensors.
+
 ## Files
 
 | File | Model | Scope |
