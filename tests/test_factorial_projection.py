@@ -21,11 +21,17 @@ def _fixture():
     config = load_config("configs/default.yaml")
     rows = parse_waypoint_csv("data/fixtures/fractalrabbit_sample.csv")
     sequence = discretize_observations(rows, config.inference)
-    return build_factorial_pomdp(sequence, config.inference.model)
+    assert len(rows) == 16
+    assert (
+        np.count_nonzero(~np.asarray(sequence.is_first_observation, dtype=bool)) == 12
+    )
+    model = build_factorial_pomdp(sequence, config.inference.model)
+    assert model.factor_sizes == (16, 3, 3)
+    return model
 
 
 def _joint_forecast(model, action):
-    # Conditional independence holds given yesterday's full state. Summing
+    # Conditional independence holds given the full previous state. Summing
     # over that state can induce dependence via the shared movement parent.
     assert model.B_dependencies == ((0, 1), (1, 2), (2,))
     cell, movement, proxy = (b[..., u] for b, u in zip(model.B, action, strict=True))
@@ -34,6 +40,27 @@ def _joint_forecast(model, action):
     )
     np.testing.assert_allclose(result.sum(), 1.0, rtol=0, atol=1e-13)
     return result
+
+
+def test_tensor_forecast_matches_conditional_enumeration():
+    """Enumerate all 144 previous states without using the contraction."""
+    model = _fixture()
+    cell, movement, proxy = model.B
+    dc, dm, dp = model.D
+    for action in product(range(2), repeat=3):
+        a, b, u = action
+        result = np.zeros(model.factor_sizes)
+        for i, j, k in np.ndindex(model.factor_sizes):
+            weight = dc[i] * dm[j] * dp[k]
+            result += (
+                weight
+                * cell[:, i, j, a][:, None, None]
+                * movement[:, j, k, b][None, :, None]
+                * proxy[:, k, u][None, None, :]
+            )
+        np.testing.assert_allclose(
+            result, _joint_forecast(model, action), rtol=0, atol=1e-13
+        )
 
 
 def _speed_terms(model, state):
@@ -95,12 +122,26 @@ def test_factor_rollout_preserves_marginals_but_can_reverse_speed_choice():
     assert best_actions(joint, 0.0) == best_actions(projected, 0.0) == persist
     assert best_actions(joint, 0.7) == persist
     assert best_actions(projected, 0.7) == reset
-    for scores in (joint, projected):
+    # Keep the guide's reported thresholds and winning margins reproducible.
+    for scores, expected_tie, expected_gap in (
+        (joint, 0.881280243681918, 0.006279753592638),
+        (projected, 0.549349544950260, -0.004219746988669),
+    ):
         g0, p0 = scores[0, 0, 0]
         g1, p1 = scores[0, 1, 0]
         assert g0 < g1 and p0 < p1
         tie = (g1 - g0) / (p1 - p0)
         assert best_actions(scores, tie) == persist | reset
+        gap = g1 - g0 - 0.7 * (p1 - p0)
+        np.testing.assert_allclose(
+            (tie, gap), (expected_tie, expected_gap), rtol=0, atol=1e-12
+        )
+        # The common log normalizer cancels in any score difference. Exclude
+        # both alternate cell controls on the full interval via its endpoints.
+        for d in (0.54, 0.89):
+            for action in product(range(2), repeat=2):
+                g, p = scores[(1, *action)]
+                assert g - d * p > max(g0 - d * p0, g1 - d * p1)
 
 
 def test_speed_parent_pair_bounds_the_change_in_expected_free_energy():
