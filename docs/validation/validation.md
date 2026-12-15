@@ -74,6 +74,19 @@ future speed reading under all eight controls. This diagnostic uses its own
 preference over the four speed classes. The six-modality agent, its defaults
 and the optional external simulator are outside the claim.
 
+To replay this example from the repository root, use the checked-in
+`data/fixtures/fractalrabbit_sample.csv` with `configs/default.yaml`.
+
+```sh
+uv run --frozen --extra dev pytest tests/test_factorial_projection.py -q
+```
+
+This focused test enumerates all 144 previous states and checks the optimized
+tensor contraction for each control. It also verifies that persistence tracks
+movement when both parent axes have length three. Transposing those axes
+preserves the shape and column sums while changing the conditional law.
+See the [run guide](../RUN_GUIDE.md) for project-level validation.
+
 The previous movement mode is a shared parent of the next cell and movement.
 Given a product prior, first average over the previous cell and proxy. Write
 the resulting conditional cell and movement distributions as columns of
@@ -102,6 +115,9 @@ empirical cell transition and both proxy controls tie. If $g_i$ is cost at
 zero shift and $p_i$ the predicted probability of class 2 for movement choice
 $i$, the tie occurs at $(g_1-g_0)/(p_1-p_0)$ for distinct probabilities.
 The product crosses at about 0.54935 and the joint forecast at about 0.88128.
+Thus the two rankings differ strictly between the ties. All pairwise cost
+differences are affine in the shared logit after cancellation of its normalizer.
+Checking the endpoints rules out a better alternate cell control throughout.
 This example isolates a projection effect under a particular preference.
 
 ## Objective and Calibration Gates Bound Program Extensions
