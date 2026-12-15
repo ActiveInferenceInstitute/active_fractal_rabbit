@@ -1,13 +1,15 @@
 {
-  "host_baseline": "9272b2099aed3f1df3c3086de2aa575fb86cab1d",
+  "host_baseline": "7b5f44d251911c3f916d84a41e430bb38f680306",
   "host_repository": "ActiveInferenceInstitute/active_fractal_rabbit",
   "schema": "aii-host-skill-bundle/v1",
   "selected_ids": [
+    "aii-audit-waypoint-trace",
     "aii-reproduce-artifact",
     "aii-trace-research-claim"
   ],
   "selection": {
     "direct_skills": [
+      "aii-audit-waypoint-trace",
       "aii-reproduce-artifact"
     ],
     "prerequisite_skills": [
@@ -16,6 +18,17 @@
     "repository": "ActiveInferenceInstitute/active_fractal_rabbit",
     "revision": "66e7c42704c4edeccf9be2eac1ce1bc0bc029aa2",
     "routes": [
+      {
+        "qualification": "reference",
+        "revision": "66e7c42704c4edeccf9be2eac1ce1bc0bc029aa2",
+        "route_id": "audit-waypoint-trace-worked-procedure",
+        "run_ids": [],
+        "runtime": "local",
+        "skills": [
+          "aii-audit-waypoint-trace"
+        ],
+        "url": "https://github.com/ActiveInferenceInstitute/active_fractal_rabbit/blob/66e7c42704c4edeccf9be2eac1ce1bc0bc029aa2/docs/guides/quickstart.md"
+      },
       {
         "qualification": "reference",
         "revision": "66e7c42704c4edeccf9be2eac1ce1bc0bc029aa2",
@@ -31,7 +44,7 @@
     "url": "https://github.com/ActiveInferenceInstitute/active_fractal_rabbit/blob/66e7c42704c4edeccf9be2eac1ce1bc0bc029aa2/docs/guides/quickstart.md"
   },
   "skills_source": {
-    "commit": "bf2042e70430b9ec5787559c7fca26b87d3c15aa",
+    "commit": "472c77a40b751349e09583bae328e5879249ee55",
     "repository": "ActiveInferenceInstitute/aii-active-inference-skills"
   }
 }
