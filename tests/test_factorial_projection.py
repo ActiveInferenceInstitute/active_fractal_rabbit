@@ -101,3 +101,42 @@ def test_factor_rollout_preserves_marginals_but_can_reverse_speed_choice():
         assert g0 < g1 and p0 < p1
         tie = (g1 - g0) / (p1 - p0)
         assert best_actions(scores, tie) == persist | reset
+
+
+def test_speed_parent_pair_bounds_the_change_in_expected_free_energy():
+    model = _fixture()
+    cell, move, proxy = model.D
+    likelihood = model.A[model.observation_names.index("speed")]
+    entropy = -(likelihood * np.log(likelihood)).sum(axis=0)
+    shift = 0.7
+    bounds = {}
+    for a, b in product(range(2), repeat=2):
+        # Integrate the old cell and proxy separately. Mix over the same
+        # old movement state in both columns before discarding that parent.
+        c = np.einsum("i,xij->xj", cell, model.B[0][..., a])
+        m = np.einsum("k,yjk->yj", proxy, model.B[1][..., b])
+        pair = (m * move) @ c.T
+        for u in range(2):
+            full = _joint_forecast(model, (a, b, u))
+            np.testing.assert_allclose(pair, full.sum(axis=2).T, rtol=0, atol=1e-13)
+        projected = np.outer(m @ move, c @ move)
+        y = np.einsum("oyx,yx->o", likelihood, pair)
+        z = np.einsum("oyx,yx->o", likelihood, projected)
+        # Compare costs up to the common preference log normalizer.
+        linear = entropy - shift * likelihood[2]
+        exact = np.sum(pair * linear) + y @ np.log(y)
+        proxy_score = np.sum(projected * linear) + z @ np.log(z)
+        change = np.sum((pair - projected) * linear)
+        lower = proxy_score + change + (y - z) @ np.log(z)
+        upper = proxy_score + change + (y - z) @ np.log(y)
+        assert lower - 1e-13 <= exact <= upper + 1e-13
+        np.testing.assert_allclose(
+            [exact - lower, upper - exact],
+            [y @ np.log(y / z), z @ np.log(z / y)],
+            rtol=0,
+            atol=1e-13,
+        )
+        bounds[a, b] = (lower, upper)
+    # Even the upper cost for persistence beats every competing lower cost.
+    worst_persist = bounds[0, 0][1]
+    assert min(v[0] for u, v in bounds.items() if u != (0, 0)) - worst_persist > 0.005
