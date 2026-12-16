@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "repository": "ActiveInferenceInstitute/active_fractal_rabbit",
+  "tag": "v2026.12.16",
+  "mode": "python",
+  "anchors": [
+    "pyproject.toml",
+    "CITATION.cff",
+    "src/active_fractal_rabbit/release.py",
+    "run.sh"
+  ],
+  "rationale": "The Python distribution uses a calendar version and the manuscript, simulator fixtures and DOI keep their original edition identity."
+}

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "active-fractal-rabbit"
-version = "0.2.0"
+version = "2026.12.16"
 description = "Closed-loop active-inference analysis of synthetic sporadic waypoint data from pinned FractalRabbit simulations."
 readme = "README.md"
 requires-python = ">=3.11"
