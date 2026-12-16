@@ -86,6 +86,10 @@ visual audits, and a regenerated, verified `output/release_manifest.json` all
 passed before the [GitHub release](https://github.com/ActiveInferenceInstitute/active_fractal_rabbit/releases/tag/v0.2.0)
 and [Zenodo deposit](https://doi.org/10.5281/zenodo.21330636).
 
+New Python distributions use UTC calendar versions. The archive identified in
+`CITATION.cff` still identifies the July 2026 research release, including the
+specific code and manuscript deposited with that DOI.
+
 ## Quick Start Runs the Fixture-First Lane
 
 ```bash
