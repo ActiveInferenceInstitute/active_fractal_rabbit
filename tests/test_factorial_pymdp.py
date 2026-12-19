@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import numpy as np
 
@@ -445,3 +446,41 @@ def test_factorial_pymdp_rejects_unknown_policy_mode() -> None:
     model = build_factorial_pomdp(sequence, config.inference.model)
     with pytest.raises(ValueError, match="unknown factorial policy_mode"):
         run_factorial_pymdp_inference(model, sequence, policy_mode="maybe")
+
+
+def test_native_transition_shapes_follow_gnn_parent_order(tmp_path: Path) -> None:
+    from active_fractal_rabbit.gnn_spec import load_spec, parse_spec_file, spec_path
+    from active_fractal_rabbit.model_spec import check_conformance
+
+    spec = load_spec("factorial_latent_mode")
+    sequence, config = _fixture_sequence()
+    model = build_factorial_pomdp(sequence, config.inference.model)
+    assert model.factor_names == spec.factor_names
+    assert model.B_dependencies == spec.b_dependencies
+    assert tuple(tensor.shape for tensor in model.B) == tuple(
+        (
+            spec.factor_sizes[i],
+            *(spec.factor_sizes[j] for j in parents),
+            spec.control_sizes[i],
+        )
+        for i, parents in enumerate(spec.b_dependencies)
+    )
+
+    # Movement and proxy have the same size, so only the edge order changes.
+    source = spec_path(spec.name)
+    reordered = tmp_path / source.name
+    movement = "s_movement_mode>B_movement_mode"
+    proxy = "s_cognitive_proxy_mode>B_movement_mode"
+    reordered.write_text(
+        source.read_text(encoding="utf-8").replace(
+            f"{movement}\n{proxy}", f"{proxy}\n{movement}"
+        ),
+        encoding="utf-8",
+    )
+    permuted_spec = parse_spec_file(reordered)
+    assert permuted_spec.b_dependencies == ((0, 1), (2, 1), (2,))
+    report = check_conformance(model, permuted_spec)
+    assert report["conforms"] is False
+    assert [check["check"] for check in report["checks"] if not check["passed"]] == [
+        "b_dependencies"
+    ]
