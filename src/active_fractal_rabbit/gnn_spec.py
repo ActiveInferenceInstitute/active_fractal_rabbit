@@ -314,13 +314,13 @@ def parse_spec_file(path: str | Path) -> "GenerativeModelSpec":
         declared_b = b_declared.get(factor)
         expected_b = (
             str(factor_sizes[factor_index[factor]]),
-            str(factor_sizes[factor_index[factor]]),
+            *(str(factor_sizes[factor_index[parent]]) for parent in b_deps[factor]),
             str(control_sizes[factor]),
         )
         if declared_b != expected_b:
             raise GNNSpecError(
                 f"{source}: transition B_{factor} declares {declared_b} but "
-                f"factor/control sizes imply {expected_b}"
+                f"target, ordered parents and control imply {expected_b}"
             )
 
     a_dependencies = tuple(
