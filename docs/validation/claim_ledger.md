@@ -11,10 +11,13 @@ the checks before generating any data.
 
 1. **Fixture study.** Run `uv run python scripts/07_run_full_study.py --lane fixture`
    from the repository root. The [study driver](../../scripts/07_run_full_study.py)
-   checks the files cited in the rows below before typesetting. Repeat this
-   check with `uv run python scripts/12_check_claim_ledger_artifacts.py`.
-2. **Publication.** Follow the [render instructions](../guides/quickstart.md)
-   in the sibling template checkout. Back in this project, run
+   checks that each backticked `output/` path ending in `.csv`, `.json`,
+   `.png` or `.pdf` exists as a file. Repeat this check with
+   `uv run python scripts/12_check_claim_ledger_artifacts.py`. It does not
+   verify file contents, scientific claims or unqualified filenames.
+2. **Publication.** Start the [render instructions](../guides/quickstart.md)
+   in this repository to generate the manuscript variables. Switch to the
+   sibling template checkout to render. Back in this project, run
    `uv run python scripts/29_finalize_publication_package.py`. The
    [finalizer](../../scripts/29_finalize_publication_package.py) records
    `render_manifest.json` and checks `release_manifest.json`. Repeat with
@@ -39,7 +42,7 @@ two simulator records. Each becomes relevant at its own stage.
 | Spatial state is a discretized analysis cell, not a recovered simulator state | code, limitation | `src/active_fractal_rabbit/observations.py`, `docs/manuscript/S03_simulator_boundary.md`, `docs/manuscript/04_discussion.md` |
 | The default 4x4 spatial grid is selected by a measured frontier and checked on a deterministic synthetic sample-size ladder, not by prose preference | artifact, figure, token, test | `output/runs/spatial_resolution_frontier.json`, `output/runs/spatial_resolution_larger_sample_confirmation.json`, `output/figures/spatial_resolution_frontier.png`, `src/active_fractal_rabbit/manuscript_variables.py`, `tests/test_spatial_resolution_frontier.py` |
 | Multi-modality likelihoods use a conditional-independence approximation | equation, code | `docs/manuscript/02b_formal_model.md`, `src/active_fractal_rabbit/inference.py`, `shannon1948communication`, `cover2006elements_information` |
-| Policy scores are a projected preference cross-entropy proxy; predictive-entropy and preference-divergence columns are emitted as its algebraic decomposition, and the formal model states the modality-wise gap between this proxy and canonical risk/ambiguity EFE rather than treating the proxy as canonical EFE | equation, code, theory citation, test | `docs/manuscript/02b_formal_model.md`, `src/active_fractal_rabbit/inference.py`, `policy_trace.csv`, `tests/test_pipeline.py::test_fixture_pipeline_writes_metrics`, `millidge2020efe`, `champion2024reframing_efe`, `sajid2021active_inference_design` |
+| Policy scores are a projected preference cross-entropy proxy; predictive-entropy and preference-divergence columns are emitted as its algebraic decomposition, and the formal model states the modality-wise gap between this proxy and canonical risk/ambiguity EFE rather than treating the proxy as canonical EFE | equation, code, theory citation, test | `docs/manuscript/02b_formal_model.md`, `src/active_fractal_rabbit/inference.py`, `output/runs/default/policy_trace.csv`, `tests/test_pipeline.py::test_fixture_pipeline_writes_metrics`, `millidge2020efe`, `champion2024reframing_efe`, `sajid2021active_inference_design` |
 | Active-inference theory supports careful comparison to POMDP planning, decision-theory, and sparse-reward world-model work, but those sources do not make the local policy proxy canonical or performance-leading | theory citation, limitation | `docs/manuscript/02b_formal_model.md`, `docs/manuscript/07_roadmap.md`, `sweeney2026formal_equivalences`, `maisto2025active_inference_tree_search`, `nguyen2024raif`, `champion2024reframing_efe`, `millidge2020efe` |
 | Navigation-specific active-inference sources support related-work context for planning, synthetic foraging, and hierarchical robot navigation, but they do not validate the FractalRabbit generator, sparse waypoint task, real mobility, or benchmark superiority | citation, limitation | `docs/manuscript/01_introduction.md`, `kaplan2018planning_navigation_aif`, `neacsu2022geocaching_aif`, `catal2021robot_navigation_aif` |
 | The fixed-transition baseline has lower mean predictive loss on the default fixture | artifact, manuscript variable | `output/runs/default/metrics.json`, `output/runs/default/baseline_metrics.json`, `src/active_fractal_rabbit/manuscript_variables.py` |
@@ -57,14 +60,14 @@ two simulator records. Each becomes relevant at its own stage.
 | External-lane unavailability is always explained, never silent | code, test | `preflight.external_lane_status`, `tests/test_fractalrabbit_external.py` |
 | Empirical validation requires the separate drafted protocol | limitation, document | `docs/governance/empirical_validation_protocol.md`, `docs/manuscript/04_discussion.md` |
 | The optional pinned simulator lane builds and runs under JDK 21 and Maven when those tools are available | code, config, integration test | `fractalrabbit.resolve_java`, `configs/fractalrabbit_external.yaml`, `tests/test_fractalrabbit_external.py`, `docs/guides/external_lane.md` |
-| pymdp state inference matches the exact Bayes posterior under matched priors | code, test, artifact | `src/active_fractal_rabbit/pymdp_agent.py`, `tests/test_pymdp_agent.py`, `pymdp_exact_inference_max_abs_delta` in `metrics.json` |
-| Closed-loop divergence between lanes is an action-selection property, not an inference bug | equation, code, figure | `docs/manuscript/02b_formal_model.md`, `pymdp_trace.csv`, `output/figures/pymdp_agreement.png` |
+| pymdp state inference matches the exact Bayes posterior under matched priors | code, test, artifact | `src/active_fractal_rabbit/pymdp_agent.py`, `tests/test_pymdp_agent.py`, `pymdp_exact_inference_max_abs_delta` in `output/runs/default/metrics.json` |
+| Closed-loop divergence between lanes is an action-selection property, not an inference bug | equation, code, figure | `docs/manuscript/02b_formal_model.md`, `output/runs/default/pymdp_trace.csv`, `output/figures/pymdp_agreement.png` |
 | Dropping the location modality produces genuine latent uncertainty | code, flip test | `model.modalities`, `tests/test_modalities.py::test_dropping_location_modality_raises_posterior_uncertainty` |
 | The optional external sweep reports dispersion across synthetic simulator draws in `sensitivity_summary_external.json` | code, test, limitation | `src/active_fractal_rabbit/sweeps.py`, `tests/test_pipeline.py::test_sensitivity_replicates_follow_experiment_repetitions`, `docs/guides/external_lane.md` |
-| XY and PLACES outputs are row-aligned and jointly ingested | code, test, artifact | `fractalrabbit.parse_places_csv`, `ground_truth.align_places`, `ground_truth.csv` |
+| XY and PLACES outputs are row-aligned and jointly ingested | code, test, artifact | `fractalrabbit.parse_places_csv`, `ground_truth.align_places`, `output/runs/default/ground_truth.csv` |
 | Recovery is near-perfect when location is observed — stated as construction, not achievement | manuscript, code | `docs/manuscript/03_results.md`, `ground_truth.state_recovery` |
 | In the canonical fixture run `sensitivity_no_location`, withheld-location top-1 accuracy is approximately 0.0767 against 1/16 chance. Brier skill is negative against both the base-rate and persistence nulls | flip test, artifact | `tests/test_ground_truth.py`, `output/runs/sensitivity_no_location/metrics.json` (`state_recovery_reference_top1_accuracy`, `reference_brier_skill_vs_base_rate`, `reference_brier_skill_vs_persistence`) |
-| All pymdp diagnostics (VFE, runtimes, per-policy EFE) are run artifacts | code, test | `pymdp_agent.run_pymdp_inference`, `pymdp_trace.csv`, `tests/test_pymdp_agent.py` |
+| All pymdp diagnostics (VFE, runtimes, per-policy EFE) are run artifacts | code, test | `pymdp_agent.run_pymdp_inference`, `output/runs/default/pymdp_trace.csv`, `tests/test_pymdp_agent.py` |
 | The seven CSV parameters are the full upstream-configurable surface; internals are documented constants | upstream source, manuscript table | pinned `MainClassFR.java`, `docs/manuscript/S03_simulator_boundary.md` |
 | Latent-state recovery does not degrade monotonically as reports thin — the sparsest level currently scores highest, so the lane reprices available evidence rather than demonstrating degradation (this fixture/model) | artifact, figure, test | `output/runs/sparsity_analysis.json`, `output/figures/sparsity_recovery.png`, `tests/test_sparsity.py` |
 | The manuscript carries no hardcoded run-dependent numbers | test | `tests/test_manuscript_integrity.py::test_no_hardcoded_run_dependent_numbers` |

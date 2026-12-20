@@ -43,10 +43,11 @@ def _joint_forecast(model, action):
 
 
 def test_tensor_forecast_matches_conditional_enumeration():
-    """Enumerate all 144 previous states without using the contraction."""
+    """Enumerate all 144 previous states and score both speed forecasts."""
     model = _fixture()
     cell, movement, proxy = model.B
     dc, dm, dp = model.D
+    likelihood = model.A[model.observation_names.index("speed")]
     for action in product(range(2), repeat=3):
         a, b, u = action
         result = np.zeros(model.factor_sizes)
@@ -58,9 +59,29 @@ def test_tensor_forecast_matches_conditional_enumeration():
                 * movement[:, j, k, b][None, :, None]
                 * proxy[:, k, u][None, None, :]
             )
-        np.testing.assert_allclose(
-            result, _joint_forecast(model, action), rtol=0, atol=1e-13
-        )
+        joint = _joint_forecast(model, action)
+        np.testing.assert_allclose(result, joint, rtol=0, atol=1e-13)
+
+        priors = _predict_next_factor_priors(model, list(model.D), np.array(action))
+        projected = np.einsum("a,b,c->abc", *priors)
+        # Form the reference product from the enumerated law, not the rollout.
+        cell_marginal = result.sum(axis=(1, 2))
+        movement_marginal = result.sum(axis=(0, 2))
+        for state, pair in (
+            (joint, result.sum(axis=2)),
+            (projected, np.outer(cell_marginal, movement_marginal)),
+        ):
+            expected_speed = np.zeros(likelihood.shape[0])
+            ambiguity = 0.0
+            for i, j in np.ndindex(pair.shape):
+                column = likelihood[:, j, i]
+                weight = pair[i, j]
+                expected_speed += weight * column
+                ambiguity -= weight * (column @ np.log(column))
+            risk = sum(q * np.log(len(expected_speed) * q) for q in expected_speed)
+            score, forecast = _speed_terms(model, state)
+            np.testing.assert_allclose(forecast, expected_speed, rtol=0, atol=1e-13)
+            np.testing.assert_allclose(score, risk + ambiguity, rtol=0, atol=1e-13)
 
 
 def _speed_terms(model, state):
@@ -72,7 +93,7 @@ def _speed_terms(model, state):
     forecast = np.einsum("omc,mc->o", likelihood, move_cell)
     ambiguity = -np.sum(likelihood * np.log(likelihood) * move_cell)
     risk = forecast @ np.log(forecast * len(forecast))
-    return risk + ambiguity, forecast[2]
+    return risk + ambiguity, forecast
 
 
 def test_equal_size_movement_parents_are_semantically_distinct():
@@ -83,8 +104,13 @@ def test_equal_size_movement_parents_are_semantically_distinct():
     tensor = model.B[1][..., 0]
     assert tensor.shape == tensor.swapaxes(1, 2).shape
     np.testing.assert_allclose(tensor.swapaxes(1, 2).sum(axis=0), 1.0)
-    for movement, proxy in np.ndindex(tensor.shape[1:]):
-        assert tensor[:, movement, proxy].argmax() == movement
+    for movement in range(tensor.shape[1]):
+        baseline = tensor[:, movement, 0]
+        assert baseline.argmax() == movement
+        for proxy in range(1, tensor.shape[2]):
+            np.testing.assert_allclose(
+                tensor[:, movement, proxy], baseline, rtol=0, atol=1e-13
+            )
 
 
 def test_factor_rollout_preserves_marginals_but_can_reverse_speed_choice():
@@ -108,8 +134,10 @@ def test_factor_rollout_preserves_marginals_but_can_reverse_speed_choice():
             assert not np.allclose(law, independent)
         else:
             np.testing.assert_allclose(law, independent, rtol=0, atol=1e-13)
-        joint[action] = _speed_terms(model, law)
-        projected[action] = _speed_terms(model, independent)
+        joint_cost, joint_speed = _speed_terms(model, law)
+        projected_cost, projected_speed = _speed_terms(model, independent)
+        joint[action] = joint_cost, joint_speed[2]
+        projected[action] = projected_cost, projected_speed[2]
 
     def best_actions(terms, shift):
         # Raising the logit of speed class 2 adds the same log normalizer
@@ -123,6 +151,7 @@ def test_factor_rollout_preserves_marginals_but_can_reverse_speed_choice():
     assert best_actions(joint, 0.7) == persist
     assert best_actions(projected, 0.7) == reset
     # Keep the guide's reported thresholds and winning margins reproducible.
+    ties = []
     for scores, expected_tie, expected_gap in (
         (joint, 0.881280243681918, 0.006279753592638),
         (projected, 0.549349544950260, -0.004219746988669),
@@ -132,6 +161,7 @@ def test_factor_rollout_preserves_marginals_but_can_reverse_speed_choice():
         assert g0 < g1 and p0 < p1
         tie = (g1 - g0) / (p1 - p0)
         assert best_actions(scores, tie) == persist | reset
+        ties.append(tie)
         gap = g1 - g0 - 0.7 * (p1 - p0)
         np.testing.assert_allclose(
             (tie, gap), (expected_tie, expected_gap), rtol=0, atol=1e-12
@@ -142,6 +172,10 @@ def test_factor_rollout_preserves_marginals_but_can_reverse_speed_choice():
             for action in product(range(2), repeat=2):
                 g, p = scores[(1, *action)]
                 assert g - d * p > max(g0 - d * p0, g1 - d * p1)
+
+    joint_tie, projected_tie = ties
+    assert best_actions(joint, projected_tie) == persist
+    assert best_actions(projected, joint_tie) == reset
 
 
 def test_speed_parent_pair_bounds_the_change_in_expected_free_energy():
@@ -170,13 +204,17 @@ def test_speed_parent_pair_bounds_the_change_in_expected_free_energy():
         change = np.sum((pair - projected) * linear)
         lower = proxy_score + change + (y - z) @ np.log(z)
         upper = proxy_score + change + (y - z) @ np.log(y)
-        assert lower - 1e-13 <= exact <= upper + 1e-13
+        remainders = (exact - lower, upper - exact)
         np.testing.assert_allclose(
-            [exact - lower, upper - exact],
+            remainders,
             [y @ np.log(y / z), z @ np.log(z / y)],
             rtol=0,
             atol=1e-13,
         )
+        if (a, b) == (0, 0):
+            assert min(remainders) > 0
+        else:
+            np.testing.assert_allclose(remainders, (0.0, 0.0), rtol=0, atol=1e-13)
         bounds[a, b] = (lower, upper)
     # Even the upper cost for persistence beats every competing lower cost.
     worst_persist = bounds[0, 0][1]
