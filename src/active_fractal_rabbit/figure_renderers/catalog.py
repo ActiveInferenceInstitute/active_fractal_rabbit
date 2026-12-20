@@ -507,11 +507,11 @@ def _captions(
         "regime_switch_phase_diagnostic": _phase_caption(context),
         "privacy_utility_frontier": privacy_utility_caption,
         "privacy_utility_repeats": (
-            "Source privacy_utility_frontier_repeats.json reruns the privacy-utility frontier over the canonical fixture "
-            "and any generated variance-realization observation files that are present. Completed rows show finest and "
-            "coarsest shuffle-corrected utility spread; unavailable realization rows are counted explicitly rather than "
-            "imputed. The figure supports only a repeated-draw audit surface: when required rows are unavailable or the "
-            "full repeated gate does not clear, stability and graceful-degradation wording remain blocked."
+            "Source privacy_utility_frontier_repeats.json pairs the finest and coarsest excess utility for each "
+            "synthetic input. The first two decisions test whether utility and event uniqueness never rose across "
+            "all coarsening steps. The third asks whether any grid met the minimum-collection criterion. "
+            "The repeated-draw stability criterion requires complete data, distinct inputs and both trends on every "
+            "input. A completed audit can fail that criterion. Missing measurements are marked unavailable."
         ),
         "synthetic_task_utility_privacy": (
             "Source synthetic_task_utility_privacy.json joins predictive utility, event uniqueness, co-travel coincidence, "

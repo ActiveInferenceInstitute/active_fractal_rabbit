@@ -400,8 +400,8 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
     ),
     "privacy_utility_repeats": VisualExpectation(
         "Show repeated-draw privacy-utility stability only where source observations actually exist.",
-        "Canonical fixture row plus explicit unavailable variance-realization rows.",
-        "Status bars and utility-spread markers over completed and unavailable repeat rows.",
+        "Canonical fixture and the current variance draws with explicit availability.",
+        "Paired endpoint utilities aligned with each input’s all-grid decisions.",
         (
             "privacy_utility_frontier_repeats.json",
             "unavailable",
