@@ -204,7 +204,7 @@ def _anomaly_detection(
     """Surprise-based routine-break detection AUC across anomaly strengths vs novelty."""
 
     fig, ax = plt.subplots(figsize=(7.8, 4.8), constrained_layout=True)
-    labels = ["VFE\n(rare break)", "VFE\n(random break)", "novelty\nbaseline"]
+    labels = ["VFE\n(rare break)", "VFE\n(random break)", "novelty\n(rare break)"]
     values = [
         float(summary.get("vfe_auc_rare", 0.0)),
         float(summary.get("vfe_auc_random", 0.0)),
@@ -228,7 +228,7 @@ def _anomaly_detection(
     ax.set_xticklabels(labels, fontsize=TICK_FONT_SIZE)
     ax.set_ylim(0.0, 1.32)
     ax.set_ylabel("detection AUC")
-    ax.set_title("Surprise (VFE) detects routine-breaks above novelty")
+    ax.set_title("Routine-break scores on synthetic reports")
     ax.annotate(
         f"n_scored={int(summary.get('n_scored', 0))}, "
         f"injected anomalies={int(summary.get('n_anomalies', 0))}",
@@ -333,10 +333,10 @@ def _hardened_anomaly_detection(
     summary: dict[str, object], path: Path, palette: dict[str, str]
 ) -> None:
     label_by_key = {
-        "speed_regime_shift": "speed\nshift",
-        "preferred_set_drift": "preferred\ndrift",
-        "timing_manipulation": "timing\nmanipulation",
-        "adversarial_missingness_proxy": "adversarial\nmissingness",
+        "speed_regime_shift": "random cell",
+        "preferred_set_drift": "rare cell",
+        "timing_manipulation": "time, speed\nand burst",
+        "adversarial_missingness_proxy": "carry cell\nforward",
     }
     ordered_keys = [
         key
@@ -378,7 +378,7 @@ def _hardened_anomaly_detection(
     ax.set_xticklabels(labels)
     ax.set_ylim(0.0, 1.05)
     ax.set_ylabel("ROC AUC")
-    ax.set_title("Hardened anomaly probes")
+    ax.set_title("Clean-fit reference and online Markov scores")
     ax.legend(loc="best", fontsize=LEGEND_FONT_SIZE)
     fig.savefig(path)
     plt.close(fig)

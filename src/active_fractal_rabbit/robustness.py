@@ -103,17 +103,20 @@ def run_and_write_upstream_sensitivity(
     """Try prior upstream commits and write success or honest blocked status."""
 
     provider = candidate_provider or (lambda limit: [])
-    run_candidate = runner or (lambda sha: None)
-    attempted = provider(candidate_limit)
+    # The v1 attempted_commits field contains the entire proposed list,
+    # including candidates after the first success. Only runner calls are trials.
+    candidates = provider(candidate_limit)
+    executed: list[str] = []
     selected = None
     metrics = None
     attempt_errors: dict[str, str] = {}
-    for sha in attempted:
+    for sha in candidates:
+        if runner is None:
+            break
+        executed.append(sha)
         try:
-            result = run_candidate(sha)
-        except (
-            Exception
-        ) as exc:  # pragma: no cover - exact external failures are host-specific
+            result = runner(sha)
+        except Exception as exc:
             attempt_errors[sha] = str(exc)
             continue
         if result is not None:
@@ -124,14 +127,16 @@ def run_and_write_upstream_sensitivity(
     payload = {
         "schema": "active-fractal-rabbit-upstream-sensitivity-v1",
         "current_commit": current_commit,
-        "attempted_commits": attempted,
+        "attempted_commits": candidates,
+        "executed_commits": executed,
         "selected_commit": selected,
         "status": "completed" if selected else "blocked",
         "metrics": metrics or {},
         "attempt_errors": attempt_errors,
         "caveat": (
             "A second FractalRabbit revision is compared only when it builds under the current JDK/Maven "
-            "toolchain. If no attempted revision builds, this remains an explicit blocked artifact."
+            "toolchain. The candidate list can include untested revisions. A blocked result "
+            "means no comparable metrics were obtained."
         ),
     }
     out = Path(out_path)

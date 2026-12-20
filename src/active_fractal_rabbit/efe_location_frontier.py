@@ -141,7 +141,7 @@ def _time_to_localize(
     with_location: bool,
     threshold_nats: float,
 ) -> dict[str, float]:
-    """Per-traveller reports until posterior cell-entropy drops below threshold."""
+    """Count first entropy threshold crossings without testing cell accuracy."""
 
     n_states = int(model.D.size)
     evidence = observation_indices(model, sequence)
@@ -198,6 +198,8 @@ def efe_location_frontier(
 ) -> dict[str, object]:
     """Compute the per-modality info-gain frontier and the structure-null gate."""
 
+    if n_structure_null < 1:
+        raise ValueError("the structure null requires at least one shuffle")
     effective_null_draws = (
         min(n_structure_null, _LARGE_SEQUENCE_NULL_MAX_DRAWS)
         if len(sequence.observations) > 2000
@@ -267,7 +269,6 @@ def efe_location_frontier(
         )
         null_bundles.append(null_pass["metadata_bundle_mean"])
     null = np.asarray(null_bundles)
-    p_value = float(np.mean(null >= bundle_mean))
     gate_passed = bool(bundle_mean > np.percentile(null, 95))
 
     mutual_information = {
@@ -291,19 +292,6 @@ def efe_location_frontier(
         if gate_passed
         else "metadata_recovery_not_above_structure_null"
     )
-    caveat_claim = (
-        "The finding is a small positive: metadata-bundle information gain exceeds the cell-label-shuffle "
-        "structure null, so the expanded fixture no longer supports a strict metadata-irrecoverability null. "
-        "The effect is still weak relative to direct location and does not localize travellers without location."
-        if gate_passed
-        else (
-            "The finding is a failure-to-reject, made interpretable by a POSITIVE CONTROL: the same "
-            "cell-label-shuffle test rejects when a genuine cell-coupled metadatum is injected (see "
-            "structure_null_power_check.gate_passed), so the headline result is 'no metadata structure "
-            "detectable above the floor', not 'the test is too weak'."
-        )
-    )
-
     return {
         "schema": EFE_LOCATION_FRONTIER_SCHEMA,
         "status": "completed",
@@ -327,9 +315,8 @@ def efe_location_frontier(
             "std": float(null.std()),
             "p5": float(np.percentile(null, 5)),
             "p95": float(np.percentile(null, 95)),
-            "p_value_null_ge_real": p_value,
+            **_shuffle_tail(null, bundle_mean),
             "gate_passed": gate_passed,
-            "n_draws": float(effective_null_draws),
         },
         "time_to_localize": {
             "threshold_nats": threshold_nats,
@@ -346,16 +333,29 @@ def efe_location_frontier(
         "residual_localized_without_location": float(without["frac_localized"]),
         "verdict": verdict,
         "caveat": (
-            f"Fixture-bounded synthetic-only ({len(sequence.observations)} rows, {n_states} cells, "
-            f"{len({row.traveller_id for row in sequence.observations})} travellers); no real-mobility, "
-            f"operational, or surveillance claim. {caveat_claim} The cell-label shuffle destroys the state->metadata "
-            "emission map while preserving each metadatum's marginal and the occupancy marginal. Scope is the "
-            "generative model and metadata bundle here - NOT a universal metadata/location result; real "
-            "mobility may couple metadata and place far more strongly. This is NOT a collection-priority "
-            "recommendation. The residual fraction of travellers localized without location is reported explicitly "
-            "as residual_localized_without_location, so localizability reduction is measured rather than assumed. 'speed' is "
-            "displacement-derived (disclosed leakage)."
+            f"Synthetic only ({len(sequence.observations)} rows, {n_states} cells, "
+            f"{len({row.traveller_id for row in sequence.observations})} travellers). "
+            "The null shuffles cell labels for metadata emissions while holding the prior path fixed. "
+            "p_value_null_ge_real is the fraction of shuffles matching or exceeding the observed gain. "
+            "The gate compares the gain with the shuffled 95th percentile. The positive control tests "
+            "a cell-derived code at the initial prior. The fraction localized counts travellers whose "
+            "posterior entropy ever fell below threshold. This measures concentration without checking "
+            "the true cell. Speed derives from displacement even when the location channel is withheld. "
+            "No real-mobility inference or collection recommendation follows."
         ),
+    }
+
+
+def _shuffle_tail(null: np.ndarray, observed: float) -> dict[str, int | float]:
+    """Preserve the raw fraction under its original key and report the counts."""
+    draws = int(null.size)
+    if not draws:
+        raise ValueError("the structure null requires at least one shuffle")
+    matches = int(np.count_nonzero(null >= observed))
+    return {
+        "n_draws": draws,
+        "null_exceedances": matches,
+        "p_value_null_ge_real": matches / draws,
     }
 
 
@@ -366,16 +366,7 @@ def frontier_power_check(
     smoothing: float,
     n_structure_null: int = 50,
 ) -> dict[str, object]:
-    """Positive control: the structure-null gate must REJECT when coupling exists.
-
-    A failure-to-reject (the real result, p high) distinguishes "no metadata
-    structure" from "the test is too weak to see it" ONLY if the same test
-    rejects when a genuine coupling is present. Here a synthetic metadatum that is
-    a deterministic function of the cell (``cell % K``) is injected; its emission
-    carries real state structure, so the cell-label-shuffle null must collapse it
-    and the gate must pass. If this control did not reject, the headline
-    failure-to-reject would be uninterpretable.
-    """
+    """Check whether a deterministic cell code clears the shuffle gate at D."""
 
     n_states = int(model.D.size)
     cells = np.asarray(sequence.spatial_states, dtype=int)
@@ -400,7 +391,7 @@ def frontier_power_check(
         "coupled_info_gain": float(coupled_gain),
         "structure_null_mean": float(null.mean()),
         "structure_null_p95": float(np.percentile(null, 95)),
-        "p_value_null_ge_real": float(np.mean(null >= coupled_gain)),
+        **_shuffle_tail(null, coupled_gain),
         "gate_passed": bool(coupled_gain > np.percentile(null, 95)),
     }
 
@@ -437,25 +428,19 @@ def _mutual_information(
         return float(np.sum(joint * np.log(ratio)))
 
 
-def _p_annotation_text(raw_p: float, n_draws: int) -> str:
-    """Format a permutation p-value for display, flooring an exact 0.0 to the
-    resolution the draw count actually supports. A p stored as 0.0 from a
-    finite null cannot be resolved below (0+1)/(n_draws+1); printing "p=0"
-    overstates resolution (mirrors the multiplicity ledger's convention)."""
-
-    if raw_p <= 0.0 and n_draws > 0:
-        return f"p<{1.0 / (n_draws + 1):.2g} ({n_draws} draws)"
-    return f"p={raw_p:.2g}"
+def _shuffle_label(result: dict, *, shared_draws: int) -> str:
+    """Show the observed tail count, including zero, for either artifact version."""
+    draws = int(result.get("n_draws", shared_draws))
+    if draws < 1:
+        return "unavailable"
+    matches = result.get("null_exceedances")
+    if matches is None:
+        matches = round(float(result["p_value_null_ge_real"]) * draws)
+    return f"{matches}/{draws}"
 
 
 def render_frontier_figure(summary: dict[str, object], path: str | Path) -> Path:
-    """Render the oversight-positive location-minimization frontier figure.
-
-    Top: per-modality mean info-gain in nats (location towering over metadata),
-    with the metadata-bundle bar drawn against the shaded structure-destroyed null
-    band — the visual kill (the bundle sits INSIDE the null). Bottom: confident-
-    localization with vs without location (fraction localized and mean reports).
-    """
+    """Show expected information gains, shuffle counts and entropy crossings."""
 
     import matplotlib
 
@@ -516,47 +501,32 @@ def render_frontier_figure(summary: dict[str, object], path: str | Path) -> Path
             linewidth=2.0,
             label="positive-control null p95",
         )
-    axes[0].annotate(
-        "metadata bundle\n"
-        + _p_annotation_text(
-            float(null["p_value_null_ge_real"]), int(float(null.get("n_draws", 0)) or 0)
-        ),
-        xy=(bundle_pos, bundle),
-        xytext=(-38, 20),
-        textcoords="offset points",
-        fontsize=SMALL_LABEL_FONT_SIZE,
-        arrowprops={"arrowstyle": "->", "color": "#555555", "lw": 0.8},
-    )
+    draws = int(null.get("n_draws", 0))
+    tail_counts = f"Metadata {_shuffle_label(null, shared_draws=draws)}"
     if power_check:
-        # A permutation p stored as an exact 0.0 cannot be resolved below the
-        # (0+1)/(n_draws+1) floor, so report the floor rather than "p=0", which
-        # would overstate resolution (F6-20; mirrors the ledger's convention).
-        n_null_draws = int(float(null.get("n_draws", 0)) or 0)
-        raw_control_p = float(power_check.get("p_value_null_ge_real", 0.0))
-        control_p_text = _p_annotation_text(raw_control_p, n_null_draws)
+        tail_counts += (
+            f"   ·   Control {_shuffle_label(power_check, shared_draws=draws)}"
+        )
+    for pos, gain in zip(positions, [*values, bundle, control_value], strict=True):
         axes[0].annotate(
-            f"positive control\n{control_p_text}",
-            xy=(control_pos, control_value),
-            # Up-right (not down-left): the previous xytext=(-76, -52) pulled
-            # the text down and toward the "metadata bundle" bar/annotation
-            # immediately to its left, landing on top of this bar's own fill
-            # and crowding the neighbouring label. Up-right clears both.
-            xytext=(20, 26),
+            f"{gain:.3f}",
+            xy=(pos, gain),
+            xytext=(0, 5),
             textcoords="offset points",
-            ha="left",
+            ha="center",
             va="bottom",
             fontsize=SMALL_LABEL_FONT_SIZE,
-            arrowprops={"arrowstyle": "->", "color": "#555555", "lw": 0.8},
         )
+    axes[0].set_ylim(bottom=0, top=axes[0].get_ylim()[1] * 1.15)
     axes[0].set_xticks(positions)
     axes[0].set_xticklabels(
         [n.replace("_", "\n") for n in names]
-        + ["metadata\nbundle", "positive\ncontrol"],
+        + ["metadata\nbundle", "control at\ninitial prior"],
         fontsize=TICK_FONT_SIZE,
     )
-    axes[0].set_ylabel("mean info-gain about cell (nats)")
-    axes[0].set_title("Per-modality epistemic value", loc="left")
-    axes[0].legend(loc="upper right", fontsize=LEGEND_FONT_SIZE)
+    axes[0].set_ylabel("Information gain (nats)")
+    axes[0].set_title(f"A    Shuffles ≥ observed gain     {tail_counts}", loc="left")
+    axes[0].legend(loc="upper center", fontsize=LEGEND_FONT_SIZE)
     axes[0].grid(True, axis="y", alpha=0.25)
 
     labels = ["with\nlocation", "without\nlocation"]
@@ -581,15 +551,15 @@ def render_frontier_figure(summary: dict[str, object], path: str | Path) -> Path
     axes[1].set_ylim(0.0, 1.18)
     axes[1].set_xticks(pos2)
     axes[1].set_xticklabels(labels, fontsize=TICK_FONT_SIZE)
-    axes[1].set_ylabel("fraction confidently localized")
+    axes[1].set_ylabel("Fraction of travellers")
     axes[1].set_title(
-        f"Localizability collapse (cost {float(summary['frontier_cost_nats']):.2f} nats)",
+        f"B    Posterior entropy ever below {float(localize['threshold_nats']):g} nats",
         loc="left",
     )
     axes[1].grid(True, axis="y", alpha=0.25)
 
     fig.suptitle(
-        "EFE location-minimization frontier: direct location dominates the information budget",
+        f"Expected information lost without location    {float(summary['frontier_cost_nats']):.2f} nats",
         x=0.02,
         ha="left",
     )

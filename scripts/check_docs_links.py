@@ -143,8 +143,13 @@ def main(argv: list[str] | None = None) -> int:
     scanned = len(markdown_files(root))
     if problems:
         for path, line, target, reason in problems:
-            print(f"{path.relative_to(root)}:{line}: {reason}: {target}", file=sys.stderr)
-        print(f"{len(problems)} broken relative link(s) across {scanned} files", file=sys.stderr)
+            print(
+                f"{path.relative_to(root)}:{line}: {reason}: {target}", file=sys.stderr
+            )
+        print(
+            f"{len(problems)} broken relative link(s) across {scanned} files",
+            file=sys.stderr,
+        )
         return 1
     print(f"relative links resolve across {scanned} Markdown files")
     return 0

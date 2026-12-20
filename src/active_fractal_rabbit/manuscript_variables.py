@@ -920,6 +920,11 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         "UPSTREAM_SENSITIVITY_ATTEMPTS": str(
             len(upstream_sensitivity.get("attempted_commits", []))
         ),
+        "UPSTREAM_SENSITIVITY_EXECUTED": (
+            str(len(upstream_sensitivity["executed_commits"]))
+            if isinstance(upstream_sensitivity.get("executed_commits"), list)
+            else "unavailable"
+        ),
         "FRACTAL_DIMENSION_SWEEP_STATUS": str(
             fractal_dimension.get("status", "unavailable")
         ),

@@ -279,6 +279,86 @@ def _sota_leaderboard(
     plt.close(fig)
 
 
+def _regime_pair_labels(
+    regimes: list[str],
+    seeds: list[int],
+    aif_names: dict[tuple[int, int], str],
+    fair_names: dict[tuple[int, int], str],
+) -> list[str]:
+    """Collapse identical complete rows only. Otherwise identify each seed."""
+    short = {
+        "soft_filter": "soft AIF",
+        "precision_return_aif": "precision AIF",
+        "hard_filter": "hard",
+        "first_order_markov": "Markov",
+        "online_base_rate": "base-rate",
+        "particle_filter": "particle",
+        "switching_noise_hmm": "switching HMM",
+    }
+
+    def name(model: str) -> str:
+        return short.get(model, model.replace("_", " "))
+
+    labels = []
+    for row, regime in enumerate(regimes):
+        pairs = [
+            (aif_names[row, col], fair_names[row, col])
+            if (row, col) in fair_names
+            else None
+            for col in range(len(seeds))
+        ]
+        label = regime.replace("_", " ").replace("emission ", "")
+        if pairs and pairs[0] is not None and len(set(pairs)) == 1:
+            aif, fair = pairs[0]
+            labels.append(f"{label}   {name(aif)} vs {name(fair)}")
+        else:
+            lines = [label]
+            for seed, pair in zip(seeds, pairs, strict=True):
+                match = f"{name(pair[0])} vs {name(pair[1])}" if pair else "unavailable"
+                lines.append(f"  {seed}   {match}")
+            labels.append("\n".join(lines))
+    return labels
+
+
+def _regime_gate_lines(summary: dict, ledger: dict) -> list[str]:
+    """Keep the local decision separate from full-family multiplicity counts."""
+    count = summary.get("cleared_regime_count")
+    lines = [f"Local regimes cleared   {count if count is not None else 'unavailable'}"]
+    best_id = summary.get("best_cleared_regime_id")
+    if count and best_id and best_id != "none":
+        lines.append(f"Best local regime   {best_id.replace('_', ' ')}")
+        best = summary.get("best_cleared_regime")
+        if isinstance(best, dict):
+            lines.append(
+                f"Max raw p={_fmt_stat(best.get('one_sided_p_max'))}   "
+                f"Min CI low={_fmt_stat(best.get('min_clustered_ci_low'))}"
+            )
+        # A diagnostic or a family-wide maximum cannot supply the local p-value.
+        matched = next(
+            (
+                row
+                for row in ledger.get("comparisons") or []
+                if isinstance(row, dict)
+                and row.get("comparison_id") == f"aif_regime::{best_id}"
+            ),
+            None,
+        )
+        if matched is not None and isinstance(matched.get("holm_survives"), bool):
+            p = _fmt_stat(matched.get("holm_adjusted_p"))
+            decision = "clears" if matched["holm_survives"] else "does not clear"
+            lines.append(f"Best regime Holm p={p}   {decision}")
+        else:
+            lines.append("Best regime Holm result unavailable")
+    holm = ledger.get("holm") or {}
+    total = ledger.get("family_size")
+    survivors = holm.get("n_survivors")
+    if total and survivors is not None:
+        lines.append(f"Full family   {survivors}/{total} survive Holm")
+    else:
+        lines.append("Full-family Holm count unavailable")
+    return lines
+
+
 def _aif_regime_map(
     summary: dict[str, object],
     multiplicity_summary: dict[str, object],
@@ -384,197 +464,37 @@ def _aif_regime_map(
     ax.set_yticks(np.arange(-0.5, len(regimes), 1), minor=True)
     ax.grid(which="minor", color="white", linewidth=1.2)
     ax.tick_params(which="minor", bottom=False, left=False)
-    status = str(summary.get("status", "unavailable")).replace("_", " ")
-    status_label = (
-        "local regime gate cleared"
-        if status == "regime qualified sota cleared"
-        else status
-    )
-    cleared_count = int(summary.get("cleared_regime_count", 0) or 0)
-    cleared_regime = summary.get("best_cleared_regime", {})
-    if not isinstance(cleared_regime, dict):
-        cleared_regime = {}
-    comparisons = (
-        multiplicity_summary.get("comparisons", [])
-        if isinstance(multiplicity_summary, dict)
-        else []
-    )
-    cleared_comparison = None
-    best_cleared_id = str(summary.get("best_cleared_regime_id", ""))
-    for comparison in comparisons if isinstance(comparisons, list) else []:
-        if (
-            isinstance(comparison, dict)
-            and comparison.get("comparison_id") == f"aif_regime::{best_cleared_id}"
-        ):
-            cleared_comparison = comparison
-            break
-    verdict_lines: list[str] | None = None
-    if np.any(clears):
-        family_size = int(
-            multiplicity_summary.get("family_size", len(comparisons) or 0) or 0
-        )
-        holm_survivors = int(
-            multiplicity_summary.get("holm", {}).get("n_survivors", 0)
-            if isinstance(multiplicity_summary.get("holm"), dict)
-            else 0
-        )
-        holm_p = (
-            cleared_comparison.get("holm_adjusted_p")
-            if isinstance(cleared_comparison, dict)
-            else None
-        )
-        if not isinstance(holm_p, int | float):
-            headline = (
-                multiplicity_summary.get("headline", {})
-                if isinstance(multiplicity_summary.get("headline"), dict)
-                else {}
-            )
-            holm_p = headline.get("max_clearer_holm_adjusted_p")
-        clear_cell_count = int(np.sum(clears))
-        if cleared_count > 0:
-            verdict_lines = [
-                "clears the LOCAL gate",
-                f"Holm p={_fmt_stat(holm_p)}: {holm_survivors}/{family_size} survive correction",
-            ]
-        else:
-            verdict_lines = [
-                f"CI+ in {clear_cell_count}/{clears.size} realization cells",
-                "local regime gate not cleared",
-                f"Holm p={_fmt_stat(holm_p)}: {holm_survivors}/{family_size} survive correction",
-            ]
-        # NOTE(RedTeam fix #3): render the verdict into the note_ax side panel
-        # (below, alongside "Best AIF vs strongest fair") instead of as an
-        # ax.annotate box — every regime x seed heatmap cell carries its own
-        # value/marker text, so any axes-fraction anchor inside `ax` sits on
-        # top of real data. note_ax is already reserved for this kind of
-        # side text elsewhere in this function.
-    labels = []
-    candidate_short_names = {
-        "soft_filter": "soft AIF",
-        "precision_return_aif": "precision AIF",
-        "hard_filter": "hard",
-        "first_order_markov": "Markov",
-        "online_base_rate": "base-rate",
-        "particle_filter": "particle",
-        "switching_noise_hmm": "switching HMM",
-    }
-    for y in range(len(regimes)):
-        for x in range(len(seeds)):
-            if (y, x) in fair_names:
-                regime_label = regimes[y].replace("_", " ").replace("emission ", "")
-                pair_label = (
-                    f"{candidate_short_names.get(aif_names[(y, x)], aif_names[(y, x)].replace('_', ' '))}"
-                    f" vs {candidate_short_names.get(fair_names[(y, x)], fair_names[(y, x)].replace('_', ' '))}"
-                )
-                labels.append((regime_label, pair_label))
-                break
-    if labels:
-        note_ax.text(
-            0.0,
-            0.98,
-            "Best AIF vs strongest fair",
-            transform=note_ax.transAxes,
-            ha="left",
-            va="top",
-            fontsize=SMALL_LABEL_FONT_SIZE,
-            fontweight="bold",
-            color="#222222",
-        )
-        y_pos = 0.82
-        for regime_label, pair_label in labels[:5]:
-            note_ax.text(
-                0.0,
-                y_pos,
-                f"{regime_label}: {pair_label}",
-                transform=note_ax.transAxes,
-                ha="left",
-                va="top",
-                fontsize=ANNOTATION_FONT_SIZE,
-                color=palette.get("gray", "#595959"),
-                linespacing=1.15,
-            )
-            y_pos -= 0.11
-        # Verdict summary (moved here from the ax.annotate box above — see
-        # RedTeam fix #3 note) is rendered top-down from the cursor left by the
-        # regime/baseline list, and every remaining block below it also flows
-        # from that same cursor so nothing can land on top of anything else.
-        if verdict_lines:
-            y_pos -= 0.03
-            note_ax.text(
-                0.0,
-                y_pos,
-                "\n".join(verdict_lines),
-                transform=note_ax.transAxes,
-                ha="left",
-                va="top",
-                fontsize=ANNOTATION_FONT_SIZE,
-                fontweight="bold",
-                color="#222222",
-                linespacing=1.15,
-                bbox={
-                    "facecolor": "white",
-                    "edgecolor": "#BBBBBB",
-                    "alpha": 0.92,
-                    "pad": 2.0,
-                },
-            )
-            y_pos -= 0.062 * len(verdict_lines) + 0.05
-        if cleared_regime or cleared_comparison:
-            note_ax.text(
-                0.0,
-                y_pos,
-                "\n".join(
-                    [
-                        f"Status: {status_label}; cleared={cleared_count}",
-                        (
-                            f"Best local regime: {best_cleared_id or 'none'}; "
-                            f"p_max={_fmt_stat(cleared_regime.get('one_sided_p_max'))}"
-                        ),
-                        (
-                            f"min CI low={_fmt_stat(cleared_regime.get('min_clustered_ci_low'))}; "
-                            f"Holm p={_fmt_stat(cleared_comparison.get('holm_adjusted_p') if cleared_comparison else None)}"
-                        ),
-                        (
-                            "Holm survivor: "
-                            f"{'yes' if cleared_comparison and cleared_comparison.get('holm_survives') else 'no'}"
-                        ),
-                    ]
-                ),
-                transform=note_ax.transAxes,
-                ha="left",
-                va="top",
-                fontsize=ANNOTATION_FONT_SIZE,
-                color="#222222",
-                bbox={
-                    "facecolor": "white",
-                    "edgecolor": "#BBBBBB",
-                    "alpha": 0.86,
-                    "pad": 3.0,
-                },
-            )
-            y_pos -= 0.062 * 4 + 0.05
-        else:
-            note_ax.text(
-                0.0,
-                y_pos,
-                f"Status: {status_label}; cleared={cleared_count}",
-                transform=note_ax.transAxes,
-                ha="left",
-                va="top",
-                fontsize=ANNOTATION_FONT_SIZE,
-                color=palette.get("gray", "#595959"),
-            )
-            y_pos -= 0.07
+    labels = _regime_pair_labels(regimes, seeds, aif_names, fair_names)
+    verdict = _regime_gate_lines(summary, multiplicity_summary)
+    # Allow extra lines for changing model pairs without shrinking the type
+    # or covering cells. All text stays in the separate right-hand panel.
+    blocks = [
+        ("Best AIF vs strongest fair", True),
+        *((label, False) for label in labels),
+        (f"CI+ in {int(clears.sum())}/{finite.size} realization cells", True),
+        ("\n".join(verdict), True),
+        ("Synthetic regimes only. No global SOTA claim.", False),
+    ]
+    line_count = sum(text.count("\n") + 1.5 for text, _ in blocks)
+    # The panel occupies 74% of the canvas. Leave space for ascenders
+    # and descenders at the manuscript's minimum annotation size.
+    height_inches = line_count * ANNOTATION_FONT_SIZE * 1.45 / (72 * 0.74)
+    fig.set_figheight(max(fig.get_figheight(), height_inches))
+    y_pos = 1.0
+    for text, bold in blocks:
         note_ax.text(
             0.0,
             y_pos,
-            "Local gate only; no global SOTA or empirical-transfer claim.",
+            text,
             transform=note_ax.transAxes,
             ha="left",
             va="top",
             fontsize=ANNOTATION_FONT_SIZE,
-            color=palette.get("gray", "#595959"),
+            fontweight="bold" if bold else "normal",
+            color="#222222" if bold else palette.get("gray", "#595959"),
+            linespacing=1.15,
         )
+        y_pos -= (text.count("\n") + 1.5) / line_count
     cbar = fig.colorbar(image, cax=cax)
     cbar.ax.set_title("Delta loss\n(nats)", fontsize=ANNOTATION_FONT_SIZE, pad=8)
     cbar.ax.tick_params(labelsize=TICK_FONT_SIZE)

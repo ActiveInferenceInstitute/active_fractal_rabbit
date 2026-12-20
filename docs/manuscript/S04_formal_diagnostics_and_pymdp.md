@@ -31,22 +31,25 @@ $$ {#eq:variance-band}
 where $z_j$ is a scalar verdict metric from realization $j$. These bands are descriptive synthetic-realization intervals, not population confidence intervals.
 They should be read like bootstrap-style uncertainty summaries over generated software runs, not like a guarantee that the same interval would cover a real-world population quantity [@efron1994bootstrap].
 
-The privacy frontier reports only oversight and minimization quantities. For traveller $a$, a coarsened signature is
+For each synthetic traveller $a$ in $\mathcal{A}$, the signature for representation $M$ is a sorted list. Repeated events remain in the list. Its support $E_a$ contains each distinct event once.
 
 $$
-\Gamma_a(M)=\{(\tau_i, c_i^M): \mathrm{traveller}(i)=a\},
+\Gamma_a(M)=\operatorname{sort}\big[(\tau_i,c_i^M)\mid \mathrm{traveller}(i)=a\big],
+\qquad E_a(M)=\operatorname{supp}\Gamma_a(M).
 $$ {#eq:signature}
 
-where $M$ is a modality-minimization regime and $c_i^M$ is the retained categorical code. Synthetic unicity and co-travel coincidence are then
+The time bin $\tau_i$ is always present. In the column called `all`, the code $c_i^M$ is the spatial cell. The `no_location` code combines time, speed and burst. The remaining codes retain time with burst or time alone. Switching from the first representation to the second changes which variables enter the signature. The representations therefore do not form a nested sequence.
+
+For the set $\mathcal P$ of unordered pairs of distinct travellers, the two summary statistics are
 
 $$
-U(M)=\frac{|\{\Gamma_a(M)\}|}{|\{a\}|},
+U(M)=\frac{|\{\Gamma_a(M)\mid a\in\mathcal A\}|}{|\mathcal A|},
 \qquad
-C(M)=\frac{1}{|\mathcal{P}|}\sum_{(a,b)\in\mathcal{P}}
-\mathbb{1}\{\Gamma_a(M)\cap\Gamma_b(M)\neq\varnothing\}.
+C(M)=\frac{1}{|\mathcal P|}\sum_{(a,b)\in\mathcal P}
+\mathbb{1}\{E_a(M)\cap E_b(M)\neq\varnothing\}.
 $$ {#eq:privacy-frontier}
 
-The set-valued signature is intentional: it discards multiplicity and ordering to make a coarse oversight proxy, not a full reconstruction attack, k-anonymity mechanism, differential-privacy mechanism, or formal privacy proof [@sweeney2002kanonymity; @dwork2006differential_privacy; @buchholz2024trajectory_privacy_sok]. If a later analysis prices repeated visits, ordered routines, or temporal sequence alignment, $\Gamma_a(M)$ must become a multiset or sequence and the corresponding frontier must be regenerated.
+In [@eq:privacy-frontier], unicity $U$ is the number of distinct signatures per traveller. Two travellers with the same events but different visit counts can have different signatures. For coincidence, the set-valued signature is intentional. $C$ counts a pair once if it shares any coded event and returns zero when there are no pairs. Both summaries ignore sequence order. Shared codes alone establish neither an encounter nor a privacy guarantee [@sweeney2002kanonymity; @dwork2006differential_privacy; @buchholz2024trajectory_privacy_sok].
 
 The hardened anomaly probe in [@fig:hardened-anomaly-detection] compares reference surprise with an online Markov baseline that uses only cells, with the following forecast score
 

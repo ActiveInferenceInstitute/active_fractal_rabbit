@@ -56,7 +56,9 @@ def main() -> int:
         release_manifest = build_release_manifest(root)
         release_report = verify_release_manifest(release_manifest)
     payload = {
-        "render_manifest": str((root / "output" / "render_manifest.json").relative_to(root)),
+        "render_manifest": str(
+            (root / "output" / "render_manifest.json").relative_to(root)
+        ),
         "render_report": render_report,
         "release_manifest": str(release_manifest.relative_to(root)),
         "release_report": release_report,

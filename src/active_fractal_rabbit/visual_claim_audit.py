@@ -194,7 +194,7 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
     ),
     "upstream_sensitivity": VisualExpectation(
         "Show whether upstream simulator comparison is comparable or blocked.",
-        "Upstream sensitivity status rows and attempted commits.",
+        "Upstream sensitivity status rows, candidate commits and executed comparisons.",
         "Status panel with explicit blocked/comparable labeling.",
         ("upstream_sensitivity.json", "blocked"),
         ("silent robustness",),
@@ -612,6 +612,31 @@ def _source_conditioned_visual_violations(
         return [f"source artifact unreadable for conditioned audit: {exc}"]
     lower_caption = caption.lower()
     violations: list[str] = []
+    if key == "privacy_frontier":
+        rows = payload.get("frontier")
+        rows = rows if isinstance(rows, list) else []
+        values = [
+            row.get("co_travel_coincidence")
+            for row in rows
+            if isinstance(row, dict) and row.get("modalities") == "all"
+        ]
+        if (
+            len(values) != 1
+            or type(values[0]) not in (int, float)
+            or not 0 <= values[0] <= 1
+        ):
+            violations.append("missing or invalid full-location coincidence fraction")
+        elif (
+            f"cell and time coincidence fraction is {values[0]:.2f}."
+            not in lower_caption
+        ):
+            violations.append(
+                "caption disagrees with full-location coincidence fraction"
+            )
+        label = payload.get("source_label")
+        if label and f"signatures on {label}." not in lower_caption:
+            violations.append("caption disagrees with signature input")
+        return violations
     if key == "regime_switch_phase_diagnostic":
         segments = payload.get("segments", [])
         segments = segments if isinstance(segments, list) else []

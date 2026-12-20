@@ -126,7 +126,7 @@ def _m10_forward_gates(
         for row in summary.get("rows", [])
         if isinstance(row, dict) and row.get("lane") == "fixture"
     ]
-    fig, axes = plt.subplots(2, 1, figsize=(9.4, 10.2), height_ratios=[1.0, 1.05])
+    fig, axes = plt.subplots(2, 1, figsize=(11.2, 11.6), height_ratios=[1.0, 1.05])
     if rows:
         names = [_clean_label(row.get("gate", "unknown"), width=20) for row in rows]
         values = [
@@ -187,7 +187,7 @@ def _m10_forward_gates(
             axes[1].text(
                 0.03,
                 pos,
-                _clean_label(label, width=72),
+                _clean_label(label, width=52),
                 va="center",
                 fontsize=SMALL_LABEL_FONT_SIZE,
             )

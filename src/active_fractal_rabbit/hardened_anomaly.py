@@ -205,10 +205,11 @@ def run_and_write_hardened_anomaly(config_path, observations_path, out_path):
             sequence, smoothing=config.inference.smoothing, seed=config.seed
         ),
         "caveat": (
-            "VFE surprise is compared with an online Markov-surprise baseline, subtle anomaly "
-            "classes, aggregate timing-manipulation and adversarial-missingness proxy diagnostics, "
-            "and an operating-point threshold. Synthetic defensive software evidence only; no "
-            "operational/evasion procedure or real-mobility claim is emitted."
+            "A reference fitted on the full clean stream is compared with an online cell-only "
+            "Markov predictor. speed_regime_shift substitutes random cells and preferred_set_drift "
+            "substitutes rare cells. Both retain clean speed. timing_manipulation changes time, "
+            "speed and burst. adversarial_missingness_proxy carries cells forward and zeros "
+            "speed and burst without dropping reports. Synthetic defensive software evidence only."
         ),
     }
     out = Path(out_path)

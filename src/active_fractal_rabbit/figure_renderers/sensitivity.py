@@ -104,7 +104,7 @@ def _upstream_sensitivity(
     summary: dict[str, object], path: Path, palette: dict[str, str]
 ) -> None:
     status = str(summary.get("status", "unavailable"))
-    attempted = summary.get("attempted_commits", []) or []
+    candidates = summary.get("attempted_commits", []) or []
     metrics = summary.get("metrics", {}) if isinstance(summary, dict) else {}
     fig, ax = plt.subplots(figsize=(7.0, 3.6))
     if metrics:
@@ -120,7 +120,7 @@ def _upstream_sensitivity(
         ax.text(
             0.5,
             0.56,
-            f"{status}\n{len(attempted)} attempted prior commit(s)",
+            f"{status}\n{len(candidates)} candidate commit{'s' if len(candidates) != 1 else ''}",
             ha="center",
             va="center",
             transform=ax.transAxes,

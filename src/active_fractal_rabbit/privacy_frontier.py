@@ -140,6 +140,10 @@ def run_and_write_privacy_frontier(config_path, observations_path, out_path):
     payload = {
         "schema": PRIVACY_FRONTIER_SCHEMA,
         "source": str(obs),
+        "source_label": "the fixture"
+        if config.fractalrabbit.fixture_csv
+        and obs.resolve() == Path(config.fractalrabbit.fixture_csv).resolve()
+        else "the supplied simulation",
         "frontier": privacy_frontier(sequence),
         "caveat": (
             "Synthetic unicity and co-travel coincidence are reported as oversight-positive "

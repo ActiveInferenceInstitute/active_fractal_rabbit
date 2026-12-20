@@ -73,6 +73,32 @@ def _source_paths(run_name: str) -> dict[str, str]:
     }
 
 
+def _signature_caption(summary: object) -> str:
+    """Keep the printed pair fraction bound to the same row as the bars."""
+    payload = summary if isinstance(summary, dict) else {}
+    rows = payload.get("frontier")
+    rows = rows if isinstance(rows, list) else []
+    source = payload.get("source_label")
+    if source not in ("the fixture", "the supplied simulation"):
+        source = "the recorded synthetic input"
+    matches = [
+        row.get("co_travel_coincidence")
+        for row in rows
+        if isinstance(row, dict) and row.get("modalities") == "all"
+    ]
+    measurement = "The cell and time coincidence fraction is unavailable."
+    if len(matches) == 1 and type(matches[0]) in (float, int) and 0 <= matches[0] <= 1:
+        measurement = f"The cell and time coincidence fraction is {matches[0]:.2f}."
+    return (
+        f"Source privacy_frontier_analysis.json compares signatures on {source}. "
+        "Unicity counts distinct signatures per traveller and retains repeat visits. "
+        "Co-travel coincidence counts the fraction of pairs sharing at least one coded event. "
+        "The all column pairs cell with time. The other columns omit cell and use time with "
+        "speed and burst, time with burst, or time alone. "
+        f"{measurement}"
+    )
+
+
 def _phase_caption(context: dict[str, object]) -> str:
     phase_payload = context.get("regime_switch_phase_summary", {})
     phase_payload = phase_payload if isinstance(phase_payload, dict) else {}
@@ -211,8 +237,8 @@ def _captions(
         "spatial_resolution_frontier": (
             "Sources spatial_resolution_frontier.json and spatial_resolution_larger_sample_confirmation.json compare "
             "candidate square grids on occupancy, transition sparsity, full-location predictive loss, no-location recovery, "
-            "real-pymdp agreement, and deterministic sample-size sensitivity. The selected default is the canonical "
-            "guardrail survivor. When the larger lane has no strict-feasible grid, the marked bin is explicitly a "
+            "real-pymdp agreement, and deterministic sample-size sensitivity. The configured default can differ "
+            "from the lowest-loss feasible grid. When the larger lane has no strict-feasible grid, the marked bin is explicitly a "
             "best-measured fallback. The two recovery rows keep observed-location fit separate from metadata-only recovery."
         ),
         "reporting_bursts": (
@@ -324,10 +350,9 @@ def _captions(
             "blind acquisition on this synthetic trace."
         ),
         "anomaly_detection": (
-            "Source anomaly_analysis.json injects routine breaks into the synthetic observation stream after fitting the "
-            "clean routine. Filter surprise, measured by variational free energy, is scored by ROC AUC against injected "
-            "labels and compared with first-occurrence novelty for rare-cell and random-cell breaks. The result is a "
-            "software diagnostic of synthetic perturbations, not empirical anomaly detection."
+            "Source anomaly_analysis.json scores synthetic rare-cell and random-cell replacements after fitting "
+            "the clean routine. The two variational free energy bars show ROC AUC on their respective altered "
+            "streams. First-occurrence novelty is scored on the rare-cell stream only."
         ),
         "recoverability_frontier": (
             "Source frontier_analysis.json compares observation-modality subsets on point recovery and occupancy-structure "
@@ -336,10 +361,10 @@ def _captions(
             "synthetic recoverability, not evidence about real populations."
         ),
         "return_structure": (
-            "Source return_structure_analysis.json tests whether a visited-cell return feature lowers move-step next-cell "
-            "entropy beyond persistence headroom. The bars show entropy reduction, available null headroom, and the "
-            "prototype-before-claim score. A promoted result becomes a candidate prior; a null remains an explicit bound "
-            "on this synthetic trace rather than a hidden failure."
+            "Source return_structure_analysis.json shows move-step entropy reduction in nats, the positive part "
+            "of the Brier loss improvement over persistence, and signed skill relative to persistence. "
+            "The dashed threshold applies only to entropy. The synthetic gate also requires persistence loss "
+            "above its numerical floor. Negative skill means the return predictor lost to persistence."
         ),
         "variance_bands": (
             "Source variance_bands.json repeats key analyses across synthetic-generator realizations and plots medians with "
@@ -395,7 +420,7 @@ def _captions(
             "Source forward_gates_summary.json summarizes the promoted M10+ artifact families: latent-regime HMM, neural "
             "baseline, learned stay-rate, held-out reporting process, cross-generator transfer, EFE location frontier, "
             "linkage-risk frontier, and poisoning robustness. Metrics and verdicts are shown together, including honest "
-            "nulls. External rows count only same-run synthetic evidence, not stale simulator results."
+            "nulls. Both panels show the synthetic fixture. The source records simulator outcomes separately."
         ),
         "factorial_pymdp_modes": (
             "Source factorial_pymdp_analysis_fixture.json exposes the factorial pymdp hidden-factor diagnostics. Posterior "
@@ -418,13 +443,13 @@ def _captions(
             "the same target, information set and scored reports."
         ),
         "efe_location_frontier": (
-            "Source efe_location_frontier.json prices location in the model's epistemic currency. The figure compares the "
-            "expected cell-information value of direct location with the non-location metadata bundle, checks metadata "
-            "against a structure-destroyed null, and includes a positive control for test power. This is an "
-            "oversight-positive synthetic boundary, not a collection recommendation."
+            "Source efe_location_frontier.json measures the epistemic value of location on the synthetic fixture. "
+            "The shuffled comparison counts metadata gains at least as large as the observed gain. The positive "
+            "control uses the initial prior. The lower panel measures whether posterior entropy ever fell below "
+            "threshold for each traveller. A concentrated belief can assign high probability to the wrong cell."
         ),
         "linkage_risk_frontier": (
-            "Source linkage_risk_frontier.json measures aggregate synthetic traveller re-link accuracy under full-location "
+            "Source linkage_risk_frontier.json measures aggregate re-link accuracy on the synthetic fixture under full-location "
             "and minimized-metadata regimes, with structure-null bands and a positive control showing the weak linker can "
             "detect injected identity structure. The output is a defensive minimization-risk statistic, never a per-person "
             "linkage product or real-population claim."
@@ -436,19 +461,12 @@ def _captions(
             "C shows the first seed's shuffled-label structure-null threshold. The positive control adds two "
             "nats to known teleport positives to check score ranking only."
         ),
-        "privacy_frontier": (
-            "Source privacy_frontier_analysis.json quantifies what minimization buys back on the synthetic trace. Unicity "
-            "under coarsened modality sets and co-travel coincidence rates are shown side by side for the same regimes. "
-            "On this fixture unicity remains at the ceiling across every rendered coarsening, and co-travel coincidence "
-            "does too except for the full 'all'-modality set, which dips slightly below ceiling (0.89) - an honest, "
-            "near-no-relief finding rather than a uniform one. "
-            "The figure supports oversight-positive risk accounting, not association tasking or claims about real people."
-        ),
+        "privacy_frontier": _signature_caption(context.get("privacy_frontier_summary")),
         "hardened_anomaly_detection": (
-            "Source hardened_anomaly_analysis.json re-tests VFE surprise against an online Markov-surprise baseline on "
-            "every hardened synthetic perturbation present in the artifact, including speed-regime shifts, preferred-set drift, timing manipulation, and adversarial missingness. Operating-point "
-            "metrics live in the artifact. The figure strengthens the routine-break diagnostic while keeping anomaly "
-            "claims inside synthetic software evaluation."
+            "Source hardened_anomaly_analysis.json compares surprise fitted on the full clean synthetic stream "
+            "with an online cell-only Markov-surprise baseline. The first two probes replace cells while preserving "
+            "speed. The third changes time, speed and burst together. The last carries the previous cell forward "
+            "and zeros speed and burst. All rows remain present. Operating points are in the source file."
         ),
         "sota_leaderboard": (
             "Source sota_program_leaderboard.csv ranks every locked-split synthetic FractalRabbit row by mean next-cell "
@@ -462,8 +480,8 @@ def _captions(
             "Source aif_regime_sota_gate.json maps the separate regime-qualified synthetic search for active-inference "
             "advantage. Each cell is loss(strongest fair baseline) minus loss(best AIF-family candidate) for one "
             "synthetic regime and realization seed on a common signed scale; positive values favor AIF. Green rings mark traveller-clustered "
-            "CI-separated local wins that also clear the oracle/leakage floor, while the side panel reports p/max-CI "
-            "clearance and the Holm-adjusted familywise failure from multiplicity_ledger.json."
+            "CI-separated wins that also clear the oracle floor. The side panel separates the local regime decision "
+            "from the Holm count for the entire comparison family in multiplicity_ledger.json."
         ),
         "fair_inference": (
             "Source fair_inference.json compares predictors that learn transitions from the same observed cells. "
@@ -514,10 +532,9 @@ def _captions(
             "input. A completed audit can fail that criterion. Missing measurements are marked unavailable."
         ),
         "synthetic_task_utility_privacy": (
-            "Source synthetic_task_utility_privacy.json joins predictive utility, event uniqueness, co-travel coincidence, "
-            "recoverability, and linkage-minimization status. Bars compare utility with the configured utility floor and risk "
-            "with the risk ceiling; each regime states whether both thresholds define a joint operating point. The synthetic "
-            "artifact contains such points, so utility wording remains conditional on joint clearance."
+            "Source synthetic_task_utility_privacy.json tests fixture grids against the utility floor and "
+            "event uniqueness risk ceiling. Synthetic release-utility wording is blocked unless both thresholds clear. "
+            "Co-travel, recoverability and linkage statistics provide context and may come from different inputs."
         ),
         "model_comparison_under_noise": (
             "Source model_comparison_leaderboard.json ranks every implemented next-cell predictor by fair loss on the locked synthetic "
