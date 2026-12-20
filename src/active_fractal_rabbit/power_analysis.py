@@ -120,49 +120,111 @@ def generate_synthetic_sequence(
     )
 
 
+# Bound the temporary index and gathered-value arrays independently of n_boot.
+_BOOTSTRAP_CHUNK_ELEMENTS = 65_536
+
+
+def _clustered_bootstrap_means(
+    diffs: np.ndarray,
+    traveller_ids: np.ndarray,
+    *,
+    n_boot: int,
+    seed: int,
+    replay: bool = False,
+) -> tuple[np.ndarray, int]:
+    """Pool steps for each draw without expanding repeated travellers' rows."""
+    order = np.argsort(traveller_ids, kind="stable")
+    labels = traveller_ids[order]
+    starts = np.r_[0, np.flatnonzero(labels[1:] != labels[:-1]) + 1]
+    n = len(starts)
+    if n < 2:
+        raise ValueError("traveller-clustered bootstrap needs >=2 distinct travellers")
+    values = diffs[order]
+    counts = np.diff(np.r_[starts, len(values)])
+    sums = np.add.reduceat(values, starts)
+    magnitudes = np.add.reduceat(np.abs(values), starts)
+    rng = np.random.default_rng(seed)
+    means = np.empty(n_boot, dtype=float)
+    chunk = max(1, _BOOTSTRAP_CHUNK_ELEMENTS // n)
+    # Sampling integer positions in sorted ID order consumes the same random
+    # stream as repeated rng.choice(unique_ids, size=n, replace=True).
+    for first in range(0, n_boot, chunk):
+        batch = means[first : first + chunk]
+        picks = rng.choice(n, size=(len(batch), n), replace=True)
+        totals = sums[picks].sum(axis=1)
+        sizes = counts[picks].sum(axis=1)
+        batch[:] = totals / sizes
+        # Grouped summation can change the sign at a cancellation. Use a
+        # conservative roundoff envelope for both reductions, then reproduce
+        # the original within-traveller and pick order only for ambiguous draws.
+        scale = magnitudes[picks].sum(axis=1)
+        tolerance = (4 * np.finfo(float).eps * sizes) * scale
+        ambiguous = (scale > 0) & (np.abs(totals) <= tolerance)
+        for index in range(len(batch)) if replay else np.flatnonzero(ambiguous):
+            batch[index] = np.concatenate(
+                [values[starts[i] : starts[i] + counts[i]] for i in picks[index]]
+            ).mean()
+    return means, n
+
+
 def traveller_clustered_bootstrap_stats(
     diffs, traveller_ids, *, n_boot: int = 2000, seed: int = 7
 ) -> dict[str, float]:
-    """Traveller-clustered bootstrap of the mean paired difference.
+    """Resample travellers with replacement and pool all their paired steps.
 
-    Resamples whole TRAVELLERS (clusters) with replacement — the honest unit, since
-    steps within a traveller are correlated. Returns the observed mean, the 95%
-    percentile CI ``(ci_low, ci_high)``, and an EXACT one-sided bootstrap p-value for the
-    alternative ``mean_diff > 0`` (i.e. "B better", since ``diffs`` are oriented
-    positive => B better). The p-value is the Davison–Hinkley achieved significance level
-    ``(1 + #{bootstrap means <= 0}) / (n_boot + 1)`` — the same bootstrap distribution the
-    CI is read from, so CI and p-value are dual and never disagree. The ``+1`` correction
-    keeps the p-value strictly positive (a percentile CI can exclude 0 while a naive
-    fraction would round to 0).
+    Each sampled traveller contributes its full step count, including when
+    cluster lengths differ. The 95% percentile interval and directional tail
+    fraction use the same seeded draws. For positive differences favoring B,
+    the reported one-sided value is (1 + count(means <= 0)) / (n_boot + 1).
+    The correction prevents a zero value with a finite number of draws.
     """
-
-    diffs = np.asarray(diffs, dtype=float)
+    diffs = np.asarray(diffs)
     travs = np.asarray(traveller_ids)
-    uniq = np.unique(travs)
-    if len(uniq) < 2:
-        # a cluster bootstrap with one cluster is degenerate (zero between-cluster variance) —
-        # fail loud rather than emit a falsely tight interval
-        raise ValueError("traveller-clustered bootstrap needs >=2 distinct travellers")
-    by_traveller = {int(t): diffs[travs == t] for t in uniq}
-    rng = np.random.default_rng(seed)
-    means = np.empty(n_boot, dtype=float)
-    for b in range(n_boot):
-        pick = rng.choice(uniq, size=len(uniq), replace=True)
-        pooled = np.concatenate([by_traveller[int(t)] for t in pick])
-        means[b] = pooled.mean()
-    # One-sided achieved significance level for the directional alternative H1: mean_diff > 0
-    # ("B better"). No tail-mirroring is needed precisely because the alternative is directional
-    # and pre-specified: a negative observed mean yields p ~= 1 by construction (almost all
-    # bootstrap means fall <= 0), never a falsely small p. Verified empirically — AIF-worse
-    # diffs -> p~=1, AIF-better -> p~=0.
-    n_le_zero = int(np.sum(means <= 0.0))
-    one_sided_p = (1 + n_le_zero) / (n_boot + 1)
+    if diffs.ndim != 1 or not diffs.size or travs.shape != diffs.shape:
+        raise ValueError("diffs and traveller_ids must be nonempty paired 1-D arrays")
+    if diffs.dtype.kind not in "iuf" or not np.all(np.isfinite(diffs)):
+        raise ValueError("diffs must be finite real numbers")
+    if travs.dtype.kind not in "iu" and not (
+        travs.dtype.kind == "f"
+        and np.all(np.isfinite(travs))
+        and np.all(travs == np.trunc(travs))
+    ):
+        raise ValueError("traveller_ids must be finite integers")
+    if (
+        not isinstance(n_boot, (int, np.integer))
+        or isinstance(n_boot, bool)
+        or n_boot < 1
+    ):
+        raise ValueError("n_boot must be a positive integer")
+    if not isinstance(seed, (int, np.integer)) or isinstance(seed, bool) or seed < 0:
+        raise ValueError("seed must be a nonnegative integer")
+    n_boot = int(n_boot)
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            diffs = diffs.astype(float, copy=False)
+            means, n = _clustered_bootstrap_means(
+                diffs, travs, n_boot=n_boot, seed=int(seed)
+            )
+            # Even if every draw retains its sign, interpolating a percentile
+            # between opposite signs can flip an endpoint across zero. Replay
+            # that rare case in the original order to preserve the win flags.
+            nonpositive = int(np.count_nonzero(means <= 0))
+            if not np.any(means == 0) and any(
+                nonpositive - 1 < q * (n_boot - 1) < nonpositive for q in (0.025, 0.975)
+            ):
+                means, _ = _clustered_bootstrap_means(
+                    diffs, travs, n_boot=n_boot, seed=int(seed), replay=True
+                )
+            low, high = np.percentile(means, [2.5, 97.5])
+            observed = float(diffs.mean())
+    except FloatingPointError as exc:
+        raise ValueError("bootstrap arithmetic exceeded finite float range") from exc
     return {
-        "mean": float(np.mean(diffs)),
-        "ci_low": float(np.percentile(means, 2.5)),
-        "ci_high": float(np.percentile(means, 97.5)),
-        "one_sided_p": float(one_sided_p),
-        "n_travellers": int(uniq.size),
+        "mean": observed,
+        "ci_low": float(low),
+        "ci_high": float(high),
+        "one_sided_p": (1 + nonpositive) / (n_boot + 1),
+        "n_travellers": n,
     }
 
 
