@@ -104,8 +104,10 @@ regime-qualified AIF search into global SOTA language.
   (`574a43ed25670d52e1e6c0a8418ab25cb2f47041`), advanced from v5.4.0
   (`e2bba8ae2bb5c656558a59cfa5927229f3f4e436`). Retain the successful
   source-bound receipt and zero-skip report.
-  Publish `gnn conformance (local)` through GitVault using the mapped
-  Institute identity. Verify that the published status names the tested head.
+  Set `GNN_EXPECTED_HEAD` and `GNN_SCRATCH` as documented in the README.
+  After reviewing the local receipt and gate log, an authorized maintainer
+  publishes `gnn conformance (local)` directly with GitHub CLI and verifies
+  the status and receipt digest on the tested head.
   Rerun the gate for a new head. The hosted `gnn conformance (pinned)` job is
   optional. The existing branch rules and pending enforcement decision are
   recorded in the [status context record](docs/todo/required-gnn-status-context-alignment.md).

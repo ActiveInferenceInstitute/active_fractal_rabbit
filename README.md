@@ -135,112 +135,78 @@ uv run python scripts/02_run_pipeline.py --config configs/fractalrabbit_external
 
 ## Required local GNN check
 
-Run `./run.sh gnn` on the exact pull request head before merging. Publish the
-source-bound result under `gnn conformance (local)` through the GitVault
-procedure below. The hosted `gnn conformance (pinned)` CI job is optional.
-GitHub's branch rules currently require no GNN status context. The observed
-rules and pending enforcement decision are recorded in the
-[status context record](docs/todo/required-gnn-status-context-alignment.md).
+Run the [project gate](docs/RUN_GUIDE.md) on a reviewed, clean checkout of
+the live pull request head. Its GNN arm checks both specifications with the
+[pinned shared reader](.github/GNN.md) and requires a nonempty parser suite
+with zero skips. The hosted `gnn conformance (pinned)` job is optional.
+[Branch enforcement](docs/todo/required-gnn-status-context-alignment.md)
+is a separate administration decision.
 
-The local gate runs offline when `GNN_CHECKOUT` names a prepared checkout at
-the pin. Otherwise it clones the pinned revision. Publishing the result uses
-GitHub's commit-status API without starting an Actions job.
+Set `PR_NUMBER` to the pull request number. Use a detached Git worktree at
+that revision, with uv and Python as pinned by this project. Set
+`GNN_CHECKOUT` to an absolute path to a prepared clean parser checkout
+at [the required revision](.github/gnn-pin.json) for offline use. Otherwise
+the GNN arm clones the parser. Use a fresh evidence directory outside the
+worktree and keep it with the review.
 
-Start in a clean detached validation checkout of the live PR head. In
-GitVault, prepare the checkout under its repository admission rules. With
-`GNN_CHECKOUT` pointing to the prepared parser checkout, run the gate locally.
-
-```sh
-set -eu
+```bash
+set -euo pipefail
 repo=ActiveInferenceInstitute/active_fractal_rabbit
 : "${PR_NUMBER:?Set PR_NUMBER}"
-pr_head=$(gh pr view "$PR_NUMBER" --repo "$repo" --json headRefOid --jq .headRefOid </dev/null)
-test "$(git rev-parse HEAD </dev/null)" = "$pr_head"
-test -z "$(git status --porcelain=v1 --untracked-files=all </dev/null)"
-: "${GNN_CHECKOUT:?Set GNN_CHECKOUT to the prepared pinned parser}"
-export GNN_CHECKOUT
-./run.sh gnn
+live_head() {
+    gh pr view "$PR_NUMBER" --repo "$repo" --json headRefOid --jq .headRefOid
+}
+GNN_EXPECTED_HEAD=$(live_head)
+GNN_SCRATCH=$(mktemp -d "${TMPDIR:-/tmp}/rabbit-gnn.XXXXXXXX")
+export GNN_EXPECTED_HEAD GNN_SCRATCH
+printf 'Retain evidence in %s\n' "$GNN_SCRATCH"
+test "$(git rev-parse HEAD)" = "$GNN_EXPECTED_HEAD"
+test -z "$(git status --porcelain --untracked-files=all)"
+./run.sh all 2>&1 | tee "$GNN_SCRATCH/gate.log"
+cat "$GNN_SCRATCH/gnn-result.json"
 ```
 
-The arm reads [`.github/gnn-pin.json`](.github/gnn-pin.json) (now GNN
-v6.0.0, `574a43ed25670d52e1e6c0a8418ab25cb2f47041`; previously v5.4.0,
-`e2bba8ae2bb5c656558a59cfa5927229f3f4e436`), requires a checkout whose `HEAD`
-is the recorded revision and whose worktree is clean, and installs that
-checkout with its own uv version and lock. It then runs the shared reader
-(`python -m gnn.importers check --repo . --require-pointer --workflow
-.github/workflows/ci.yml --job gnn-conformance`), which owns pin and pointer
-validation and spec syntax, followed by `tests/test_gnn_spec.py` with a
-nonempty, zero-skip requirement for the model-declaration semantics the reader
-does not check. Set `GNN_CHECKOUT` to an already prepared checkout at the pin
-to run offline; otherwise the arm clones the pinned revision into `GNN_SCRATCH`
-(or a temporary directory). The arm's exit status is the gate: a reader
-finding or a skipped parser test fails it. See [`.github/GNN.md`](.github/GNN.md)
-for the pin, the hosted job key and display name, and what the job parses.
-
-In GitVault, run this arm through `execute --classification test` as described
-in GitVault's `docs/EXECUTE.md`. Bind the clean Rabbit source and pin file in
-the intent and set `GNN_CHECKOUT` inside the child. Use its
-`GITVAULT_EXECUTION_OUTPUT` for the test report. The arm writes
-`gnn-pytest.xml` into `GNN_SCRATCH` when that variable is set and into a
-temporary directory otherwise.
-
-Keep the source-bound GitVault receipt and the test output together. A skipped
-parser test means the required check is incomplete even if pytest exits zero.
+With `GNN_EXPECTED_HEAD` set, the GNN arm verifies both checkouts before and
+after testing and refuses to reuse a receipt or test report. The local receipt
+binds the Rabbit revision, parser revision, pin and JUnit report. Inspect the
+reader output, `gnn-pytest.xml` and the entire gate log. A failed arm blocks
+the merge even if the GNN arm passed. A new head requires a new run.
 
 ### Publish the local GNN result
 
-An authorized maintainer uses the configured GitVault launcher with the
-mapped Institute identity and the `state` write class enabled. Set `VAULT`
-to that launcher's absolute path, `PR_NUMBER` to the pull request number, and
-`GNN_EXIT_RECEIPT` to the governed run's `exit.json`. Review the passing
-gate output and its nonempty, zero-skip test report before planning success.
+An authorized maintainer publishes the reviewed result with GitHub CLI.
+The test process never posts a status. Keep write credentials out of untrusted
+test environments. After a successful run, use the same shell variables and
+verify the report and live head again. The status description includes the
+first 16 characters of the receipt digest.
 
-```sh
-set -eu
-repo=ActiveInferenceInstitute/active_fractal_rabbit
+```bash
 context='gnn conformance (local)'
-: "${VAULT:?Set VAULT}" "${PR_NUMBER:?Set PR_NUMBER}" "${GNN_EXIT_RECEIPT:?Set GNN_EXIT_RECEIPT}"
-tested_head=$(jq -er --arg repo "$repo" '
-  .payload | select(.classification == "test" and .outcome == "SUCCEEDED"
-    and .returncode == 0 and .source_unchanged == true and .binding.source == $repo
-    and .descendants.sample_errors == 0 and .descendants.remaining == [])
-  | .binding.revision | select(test("^[0-9a-f]{40}$"))
-' "$GNN_EXIT_RECEIPT")
-test "$(gh pr view "$PR_NUMBER" --repo "$repo" --json headRefOid --jq .headRefOid </dev/null)" = "$tested_head"
-
-digest=$(shasum -a 256 "$GNN_EXIT_RECEIPT")
-status_parameters=$(jq -nc --arg repo "$repo" --arg head "$tested_head" --arg context "$context" \
-  --arg digest "${digest%% *}" '{
-    repository:$repo, expected_commit:$head, context:$context, state:"success",
-    description:("Local pinned GNN checks passed. Receipt SHA-256 " + $digest[:16])
-  }')
-plan=$("$VAULT" plan github-status --parameters "$status_parameters" </dev/null)
-plan_id=$(printf '%s\n' "$plan" | jq -er .github)
-confirmation=$(printf '%s\n' "$plan" | jq -er .confirmation)
-"$VAULT" github-apply --plan "$plan_id" </dev/null
+receipt="$GNN_SCRATCH/gnn-result.json"
+digest_of() { shasum -a 256 "$1" | cut -d ' ' -f1; }
+test "$(git rev-parse HEAD)" = "$GNN_EXPECTED_HEAD"
+test -z "$(git status --porcelain --untracked-files=all)"
+jq -e --arg head "$GNN_EXPECTED_HEAD" \
+  --arg parser "$(jq -er .revision .github/gnn-pin.json)" \
+  --arg pin "$(digest_of .github/gnn-pin.json)" \
+  --arg xml "$(digest_of "$GNN_SCRATCH/gnn-pytest.xml")" '
+  .source_head == $head and .parser_head == $parser and
+  .pin_sha256 == $pin and .report_sha256 == $xml and
+  .specifications > 0 and .tests > 0 and .skipped == 0' "$receipt"
+digest=$(digest_of "$receipt")
+description="Pinned GNN checks passed. Local receipt SHA-256 ${digest:0:16}"
+test "$(live_head)" = "$GNN_EXPECTED_HEAD"
+gh api --method POST "repos/$repo/statuses/$GNN_EXPECTED_HEAD" \
+  -f state=success -f context="$context" -f description="$description"
+gh api "repos/$repo/commits/$GNN_EXPECTED_HEAD/status" |
+  jq -e --arg head "$GNN_EXPECTED_HEAD" --arg ctx "$context" --arg desc "$description" '
+    .sha == $head and any(.statuses[]; .context == $ctx and
+      .state == "success" and .description == $desc)'
+test "$(live_head)" = "$GNN_EXPECTED_HEAD"
 ```
 
-Review the repository, commit, context, and exact confirmation phrase in the
-plan. In the same shell, recheck the live PR head before applying. Confirm
-that GitHub reports the local context as passing on that exact commit. A new
-head needs a fresh run and publication.
-
-```sh
-test "$(gh pr view "$PR_NUMBER" --repo "$repo" --json headRefOid --jq .headRefOid </dev/null)" = "$tested_head"
-"$VAULT" github-apply --plan "$plan_id" --apply --confirm "$confirmation" </dev/null
-gh api "repos/$repo/commits/$tested_head/status" </dev/null |
-  jq -e --arg head "$tested_head" --arg context "$context" '
-    .sha == $head and any(.statuses[]; .context == $context and .state == "success")'
-test "$(gh pr view "$PR_NUMBER" --repo "$repo" --json headRefOid --jq .headRefOid </dev/null)" = "$tested_head"
-```
-
-If GitHub is configured to require the local context, verify the passing
-required check too:
-
-```sh
-gh pr checks "$PR_NUMBER" --repo "$repo" --required --json name,bucket </dev/null |
-  jq -e --arg context "$context" 'any(.[]; .name == $context and .bucket == "pass")'
-```
+Check any required reviews and branch rules before merging. Match the merge
+to the tested commit with `gh pr merge --match-head-commit`.
 
 ## Repository Layout Assigns Artifact Ownership
 
