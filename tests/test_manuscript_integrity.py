@@ -470,7 +470,7 @@ def test_active_surfaces_do_not_reintroduce_legacy_method_language() -> None:
             if path.name
             not in {"AGENTS.md", "README.md", "SYNTAX.md", "references.bib"}
         ),
-        *sorted((ROOT / "src" / "active_fractal_rabbit").glob("*.py")),
+        *sorted((ROOT / "src" / "active_fractal_rabbit").rglob("*.py")),
     ]
     forbidden = (
         "legacy",

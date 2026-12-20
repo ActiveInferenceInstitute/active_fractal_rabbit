@@ -30,6 +30,7 @@ from .inference import (
 from .objectives import lane_objectives, write_calibration_artifact
 from .observations import discretize_observations
 from .pomdp import build_pomdp, tensor_summary
+from .publication import publish_files
 from .types import (
     BaselineResult,
     CandidateScore,
@@ -46,7 +47,7 @@ def run_pipeline(config: ProjectConfig, config_path: str | Path) -> PipelineResu
     validate_closed_loop(config.closed_loop)
     config.output_dir.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(
-        prefix=".pipeline-", dir=config.output_dir.parent
+        prefix=".pipeline-", dir=os.fspath(config.output_dir.parent)
     ) as temporary:
         staging = Path(temporary)
         result = _run_pipeline(config, config_path, staging)
@@ -55,49 +56,8 @@ def run_pipeline(config: ProjectConfig, config_path: str | Path) -> PipelineResu
 
 
 def _publish_run(staging: Path, destination: Path) -> None:
-    """Replace owned files, committing provenance last; retain backups if rollback fails."""
-
-    files = sorted(
-        staging.iterdir(), key=lambda p: (p.name == "provenance_manifest.json", p.name)
-    )
-    for source in files:
-        target = destination / source.name
-        if not source.is_file() or source.is_symlink():
-            raise ValueError(f"Unexpected staged run member: {source}")
-        if target.is_symlink() or (target.exists() and not target.is_file()):
-            raise ValueError(f"Refusing nonregular run destination: {target}")
-    destination.mkdir(parents=True, exist_ok=True)
-    backup = Path(tempfile.mkdtemp(prefix=".previous-run-", dir=destination.parent))
-    installed: list[Path] = []
-    retain_backup = False
-    try:
-        for source in files:
-            target = destination / source.name
-            if target.exists():
-                shutil.copy2(target, backup / target.name)
-            os.replace(source, target)
-            installed.append(target)
-    except BaseException as failure:
-        errors: list[BaseException] = []
-        for target in reversed(installed):
-            try:
-                previous = backup / target.name
-                if previous.exists():
-                    os.replace(previous, target)
-                else:
-                    target.unlink()
-            except BaseException as error:
-                errors.append(error)
-        if errors:
-            retain_backup = True
-            raise BaseExceptionGroup(
-                f"Run publication/rollback failed; prior bytes retained at {backup}",
-                [failure, *errors],
-            )
-        raise
-    finally:
-        if not retain_backup:
-            shutil.rmtree(backup)
+    """Commit the run provenance only after all described files are installed."""
+    publish_files(staging, destination, marker="provenance_manifest.json")
 
 
 def _run_pipeline(
