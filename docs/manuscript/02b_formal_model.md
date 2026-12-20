@@ -20,10 +20,10 @@ B^{(u)}_{s',s} = P(s_{i+1}=s' \mid s_i=s, u_i=u),
 \sum_{s'} B^{(u)}_{s',s}=1.
 $$ {#eq:transition}
 
-Prior preferences and initial-state priors are represented as:
+The model represents prior preferences by logits and initial-state probabilities by a normalized vector. An additive constant $c_m$ shared by all outcomes of modality $m$ leaves its preference distribution unchanged.
 
 $$
-C^{(m)}_o = \log P_\mathrm{pref}(o^{(m)}=o),
+C^{(m)}_o = \log P_\mathrm{pref}(o^{(m)}=o)+c_m,
 \qquad
 D_s = P(s_0=s).
 $$ {#eq:preferences-prior}
@@ -72,7 +72,7 @@ $$ {#eq:posterior-entropy}
 
 ### The Partial-Observability Protocol Tests Marginalize Versus Commit {#sec:formal-partial-observability}
 
-The default benchmark sets the observation equal to the discretized latent cell, so the emission is the identity and a point estimate is sufficient — there is no hidden state left to marginalize. This is why no active-inference advantage survives on the default surface, and it is the central reason the formal model is introduced *before* the headline result rather than after it.
+In the identity-emission control of the partial-observability experiment, the observed cell equals the latent cell. This control isolates the information available to the predictor. The main waypoint filter uses a fitted, smoothed likelihood even when location is observed.
 
 **Identity-emission collapse.** If the location emission is the identity, then observing $o_i$ sets the posterior over the latent cell to the one-hot vector $\mathbf{e}_{o_i}=\mathbf{e}_{s_i}$ after normalization. The soft predictor, hard predictor, observed-Markov predictor, and oracle-fed predictor therefore all propagate the same previous-cell vector through the same transition. Any measured advantage from recursive marginalization must disappear on that surface; a nonzero advantage requires a genuinely noisy or missing emission.
 
@@ -82,7 +82,7 @@ $$
 P(o_i = c \mid s_i) = (1-\varepsilon)\,\mathbb{1}\{c = s_i\} + \frac{\varepsilon}{K-1}\,\mathbb{1}\{c \neq s_i\},
 $$ {#eq:po-emission}
 
-and crucially the generator draws each flipped observation uniformly over the $K-1$ cells *other than* the true cell — a $K$-ary symmetric channel in the information-theoretic sense [@cover2006elements_information] — so the data-generating channel is exactly [@eq:po-emission] and the filter is correctly specified rather than mismatched. A standard Bayes filter maintains the belief $b_i \propto P(o_i \mid \cdot)\odot(P\,b_{i-1})$ from past observations only, and three predictors form the next-cell distribution from the *same* learned transition $P$, the *same* emission, the *same* observations, and the *same* priors, differing only in how they use the belief:
+where the generator draws each flipped observation uniformly over the $K-1$ cells *other than* the true cell — a $K$-ary symmetric channel in the information-theoretic sense [@cover2006elements_information] — so the data-generating channel is exactly [@eq:po-emission] and the filter uses that same emission law. The fitted transition can still differ from the generator. A standard Bayes filter maintains the belief $b_i \propto P(o_i \mid \cdot)\odot(P\,b_{i-1})$ from past observations only, and three predictors form the next-cell distribution from the *same* learned transition $P$, the *same* emission, the *same* observations, and the *same* priors, differing only in how they use the belief:
 
 $$
 \hat p^{\,\mathrm{soft}}_i = P\,b_{i-1},
@@ -128,7 +128,7 @@ H(p_u)
 S(u)=G(u)+I(o;s'\mid u).
 $$ {#eq:proxy-efe-gap}
 
-The implemented multimodal score in [@eq:policy-proxy] sums this modality-wise bookkeeping across $m$. The proxy therefore differs from expected free energy by exactly the sign-flipped epistemic-value term in this formal diagnostic: minimizing $S$ penalizes controls whose predicted observations are informative about the hidden state, whereas canonical expected free energy rewards them ([@eq:efe-risk-ambiguity]; [@eq:proxy-efe-gap]; [@sec:pymdp-performance-interpretability]). This is one concrete reason the pymdp lane and the proxy lane can legitimately select different controls from identical tensors ([@sec:pymdp-performance-interpretability]). We use the term proxy deliberately: this score is an implementation diagnostic over the configured tensors, not a complete derivation of expected free energy with epistemic-value terms or a normative optimal-design rule [@millidge2020efe; @sajid2021active_inference_design; @champion2024reframing_efe; @sweeney2026formal_equivalences; @vanoostrum2024concise].
+The proxy in [@eq:policy-proxy] sums the cross-entropies of the separate modalities. For each modality, adding mutual information back to the risk-plus-ambiguity score cancels the reward for information gain ([@eq:efe-risk-ambiguity]; [@eq:proxy-efe-gap]; [@sec:pymdp-performance-interpretability]). With uniform preferences the proxy is indifferent to information gain. The expected-free-energy criterion can still distinguish controls, so the pymdp and reference lanes can select different transitions from the same tensors ([@sec:pymdp-performance-interpretability]). This identity concerns the stated one-step decomposition for each modality. It does not establish a general equivalence between the proxy and expected free energy [@millidge2020efe; @sajid2021active_inference_design; @champion2024reframing_efe; @sweeney2026formal_equivalences; @vanoostrum2024concise].
 
 Policy posterior probabilities are then:
 
@@ -136,6 +136,6 @@ $$
 Q(u \mid o_{\leq i}) = \sigma(-S(u)).
 $$ {#eq:policy-posterior}
 
-The softmax is taken implicitly under a flat policy prior and unit precision (no temperature parameter), over a depth-one control space: controls here are single-step transition choices, not the multi-step policy sequences of the standard treatment [@friston2017process; @parr2022active_inference_book]. One degenerate case deserves explicit statement because the default run sits in it: with uniform preferences (the default and only main-lane configuration), the preference divergence reduces to the log-cardinality of each modality minus the predictive entropy, so the two displayed components cancel and the proxy score is exactly constant across controls on any data. The policy posterior is then exactly uniform (mean policy entropy {{MEAN_POLICY_ENTROPY}} nats over the two controls), the reported policy tie is an algebraic identity of uniform preferences rather than an empirical property of the fixture, and the first declared control wins each tie. The implementation evaluates the cross entropy directly from shifted logits. Uniform logits become exactly zero after shifting, so cancellation between separately rounded entropy and divergence terms cannot change the selected transition.
+The softmax is taken implicitly under a flat policy prior and unit precision (no temperature parameter), over a depth-one control space: controls here are single-step transition choices, not the multi-step policy sequences of the standard treatment [@friston2017process; @parr2022active_inference_book]. One degenerate case deserves explicit statement because the default run sits in it: with uniform preferences (the default and only main-lane configuration), the preference divergence reduces to the log-cardinality of each modality minus the predictive entropy, so the two displayed components cancel and the proxy score is exactly constant across controls on any data. The policy posterior is then exactly uniform (mean policy entropy {{MEAN_POLICY_ENTROPY}} nats over the two controls), the reported policy tie is an algebraic identity of uniform preferences rather than an empirical property of the fixture, and the first declared control wins each tie. The implementation evaluates the cross entropy directly from shifted logits. Uniform logits become exactly zero after shifting, so cancellation between separately rounded entropy and divergence terms cannot change the selected transition. In the default order, this selects the same control as the fixed-transition baseline on every report. The two reference traces therefore agree in mean predictive loss and mean posterior entropy.
 
 This completes the generative-model and partial-observability scaffold. How these tensors behave empirically across regimes is reported in the Results ([@sec:results]), and the implementation-level performance and interpretability boundary of the engine is detailed in the supplement ([@sec:pymdp-performance-interpretability]).

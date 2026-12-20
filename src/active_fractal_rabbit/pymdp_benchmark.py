@@ -7,6 +7,8 @@ import json
 from importlib import metadata
 from pathlib import Path
 
+from .factorial_pymdp import factorial_diagnostics
+
 PYMDP_BENCHMARK_SCHEMA = "active-fractal-rabbit-pymdp-benchmark-matrix-v1"
 
 
@@ -32,16 +34,33 @@ def build_pymdp_benchmark_matrix(project_root: str | Path) -> dict[str, object]:
     pymdp_loss = _number(metrics, "pymdp_mean_predictive_loss")
     reference_entropy = _number(metrics, "mean_posterior_entropy")
     pymdp_entropy = _number(metrics, "pymdp_mean_posterior_entropy")
-    loss_delta = _delta(pymdp_loss, reference_loss)
-    entropy_delta = _delta(pymdp_entropy, reference_entropy)
     provenance = _pymdp_provenance()
     source_observation_rows = _number(metrics, "pymdp_source_observation_rows")
     inference_rows = _number(metrics, "pymdp_inference_rows")
     validation_fraction = _number(metrics, "pymdp_validation_fraction")
+    reference_rows = _number(metrics, "n_observations")
+    if reference_rows is None:
+        reference_rows = source_observation_rows
+    same_reports = (
+        reference_rows is not None
+        and reference_rows > 0
+        and reference_rows == inference_rows
+        and source_observation_rows in (None, reference_rows)
+        and validation_fraction in (None, 1.0)
+    )
+    loss_delta = _delta(pymdp_loss, reference_loss) if same_reports else None
+    entropy_delta = _delta(pymdp_entropy, reference_entropy) if same_reports else None
+    factorial_metrics = factorial.get("metrics", {})
+    factorial_gate = factorial.get("performance_gate")
+    if factorial_gate == "factorial_pymdp_cleared_current_lane":
+        # A retained margin against a different joint target cannot qualify.
+        factorial_gate = "pymdp_baseline_unavailable"
     rows = [
         {
             "model": "reference_filter",
             "implemented": True,
+            "prediction_target": "configured joint report",
+            "n_scored_steps": reference_rows,
             "current_role": "transparent Bayes-style performance baseline",
             "mean_predictive_loss": reference_loss,
             "mean_posterior_entropy": reference_entropy,
@@ -50,6 +69,8 @@ def build_pymdp_benchmark_matrix(project_root: str | Path) -> dict[str, object]:
         {
             "model": "pymdp_agent",
             "implemented": True,
+            "prediction_target": "configured joint report",
+            "n_scored_steps": inference_rows,
             "current_role": "variational active-inference implementation and policy diagnostic",
             "mean_predictive_loss": pymdp_loss,
             "mean_posterior_entropy": pymdp_entropy,
@@ -66,11 +87,13 @@ def build_pymdp_benchmark_matrix(project_root: str | Path) -> dict[str, object]:
         },
         {
             "model": "factorial_pymdp_agent",
-            "implemented": bool(factorial),
+            "implemented": factorial.get("status") == "completed",
+            "prediction_target": factorial.get(
+                "prediction_target", "factorial joint report"
+            ),
+            "n_scored_steps": factorial.get("n_scored_steps"),
             "current_role": "multi-factor latent-mode active-inference diagnostic",
-            "performance_gate": factorial.get("performance_gate")
-            if isinstance(factorial, dict)
-            else None,
+            "performance_gate": factorial_gate,
             "mean_predictive_loss": _nested_number(
                 factorial, ("metrics", "factorial_pymdp_mean_predictive_loss")
             ),
@@ -83,7 +106,7 @@ def build_pymdp_benchmark_matrix(project_root: str | Path) -> dict[str, object]:
             "mean_field_exact_gap": _nested_number(
                 factorial, ("metrics", "factorial_pymdp_mean_field_exact_gap")
             ),
-            "interpretability_surface": "cell, movement-mode, and cognitive-proxy posteriors plus VFE/EFE per step",
+            "interpretability_surface": factorial_diagnostics(factorial_metrics),
         },
         {
             "model": "persistence_and_base_rate_nulls",
@@ -112,18 +135,17 @@ def build_pymdp_benchmark_matrix(project_root: str | Path) -> dict[str, object]:
         {
             "model": "prequential_sequence_baselines",
             "implemented": bool(sequence),
-            "current_role": "stronger next-cell predictive-performance gate",
+            "prediction_target": "spatial cell",
+            "n_scored_steps": sequence.get("n_scored_steps"),
+            "current_role": "next-cell diagnostics on non-first reports",
             "best_model": sequence.get("best_model")
             if isinstance(sequence, dict)
             else None,
             "best_mean_predictive_loss": _number(sequence, "best_mean_predictive_loss")
             if isinstance(sequence, dict)
             else None,
-            "best_minus_pymdp_predictive_loss": _number(
-                sequence, "best_minus_pymdp_predictive_loss"
-            )
-            if isinstance(sequence, dict)
-            else None,
+            # A joint report loss has a different target from a cell loss.
+            "best_minus_pymdp_predictive_loss": None,
             "interpretability_surface": "named online nulls and per-baseline loss/skill rows",
         },
         {
@@ -196,7 +218,8 @@ def build_pymdp_benchmark_matrix(project_root: str | Path) -> dict[str, object]:
             "oversight-friendly minimization and null-regime reporting",
         ],
         "caveat": (
-            "Current pymdp results validate the variational implementation and add interpretability surfaces. "
+            "Single-factor deltas require joint losses on the same reports. The factorial and next-cell "
+            "diagnostics have different targets and do not enter that comparison. "
             "They do not establish state-of-the-art predictive performance beyond the transparent reference filter."
         ),
     }

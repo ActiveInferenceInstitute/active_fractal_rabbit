@@ -197,6 +197,10 @@ def run_and_write_hardened_anomaly(config_path, observations_path, out_path):
     payload = {
         "schema": HARDENED_ANOMALY_SCHEMA,
         "source": str(obs),
+        "source_label": "the fixture"
+        if config.fractalrabbit.fixture_csv
+        and obs.resolve() == Path(config.fractalrabbit.fixture_csv).resolve()
+        else "the supplied simulation",
         **run_hardened_anomaly_analysis(
             sequence, smoothing=config.inference.smoothing, seed=config.seed
         ),

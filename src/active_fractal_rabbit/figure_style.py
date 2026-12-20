@@ -67,7 +67,8 @@ GATE_VERDICT_LABELS: dict[str, str] = {
     "metadata_recovery_not_above_structure_null": "metadata below structure null",
     "metadata_recovery_exceeds_structure_null": "metadata exceeds structure null",
     "location_carries_relink_risk_that_minimization_removes": "location risk; minimized",
-    "poisoning_detection_regime_changed": "detected regime change",
+    "all_three_separate_at_mid_rate": "three modes separate",
+    "poisoning_detection_regime_changed": "joint criterion unmet",
 }
 
 

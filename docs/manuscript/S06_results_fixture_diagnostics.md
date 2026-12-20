@@ -30,7 +30,7 @@ The real `pymdp` agent lane ([@fig:pymdp-agreement]) reports mean predictive los
 
 [@fig:pymdp-diagnostics] exposes the full per-step diagnostic surface of the pinned agent: variational free energy (mean {{PYMDP_MEAN_VFE}} nats on the default run), wall-clock runtime (median {{PYMDP_MEDIAN_STEP_MS}} ms per step, maximum {{PYMDP_MAX_STEP_MS}} ms, {{PYMDP_TOTAL_RUNTIME_S}} s total against {{REFERENCE_RUNTIME_S}} s for the reference filter), and the expected free energy of every policy at every timestep. These numbers make the computational cost and the policy-evaluation dynamics of the active-inference layer auditable artifacts.
 
-The performance-versus-interpretability answer from [@sec:pymdp-performance-interpretability] is summarized in [@tbl:pymdp-benchmark]. The current state-of-the-art performance status is `{{PYMDP_SOTA_STATUS}}`: `pymdp` changes predictive loss by {{PYMDP_PERFORMANCE_DELTA}} nats and posterior entropy by {{PYMDP_ENTROPY_DELTA}} nats relative to the transparent reference filter, so the current contribution is not a predictive-performance win. The diagnostic status is `{{PYMDP_INTERPRETABILITY_STATUS}}`, because the library lane exposes VFE, policy posterior, expected free energy, and action-conditioned prior dynamics as inspectable artifacts. The roadmap gates are: {{PYMDP_ROADMAP_GATES}}.
+The diagnostic matrix in [@tbl:pymdp-benchmark] distinguishes model outputs from matched comparisons ([@sec:pymdp-performance-interpretability]). On the same observed modalities and rows, the single-factor `pymdp` agent has a predictive-loss difference of {{PYMDP_PERFORMANCE_DELTA}} nats and a posterior-entropy difference of {{PYMDP_ENTROPY_DELTA}} nats relative to the reference filter. Its performance status is `{{PYMDP_SOTA_STATUS}}` and its diagnostic status is `{{PYMDP_INTERPRETABILITY_STATUS}}`. The separate factorial analysis reports {{FACTORIAL_PYMDP_VALIDATED_ROWS}} library state checks across {{FACTORIAL_PYMDP_TOTAL_ROWS}} reports and {{FACTORIAL_PYMDP_POLICY_STEPS}} policy evaluations. A state check alone supplies no evidence of policy evaluation ([@sec:factorial-pymdp-latent-modes]). The remaining requirements are {{PYMDP_ROADMAP_GATES}}.
 
 {{PYMDP_BENCHMARK_TABLE}}
 
@@ -76,7 +76,7 @@ That no-location guardrail is a *change* between the default and coarse discreti
 
 ![{{FIG_CAPTION_POLICY_PROXY}}](../../output/figures/policy_proxy.png){#fig:policy-proxy width={{FIGURE_WIDTH}}%}
 
-[@fig:posterior-entropy] reports the measured loss and uncertainty sequences from [@eq:predictive-loss] and [@eq:posterior-entropy]. [@fig:policy-proxy] reports the configured-control diagnostics from [@eq:policy-proxy] and [@eq:policy-posterior]. For the default fixture, {{POLICY_TIE_DIAGNOSTIC}}.
+[@fig:posterior-entropy] reports the loss and uncertainty sequences defined in [@eq:predictive-loss] and [@eq:posterior-entropy]. The default policy diagnostic in [@fig:policy-proxy] records {{POLICY_TIE_DIAGNOSTIC}}. Equations [@eq:policy-proxy] and [@eq:policy-posterior] explain why. Equal weights express indifference, while the implementation selects the first control in declaration order. Compare the posterior weights in `output/runs/default/policy_trace.csv` with the exploration selection fraction in `output/runs/default/metrics.json`. The observed selection share supplies no evidence that a preference was learned.
 
 ![{{FIG_CAPTION_CANDIDATE_SCORES}}](../../output/figures/candidate_scores.png){#fig:candidate-scores width={{FIGURE_WIDTH}}%}
 

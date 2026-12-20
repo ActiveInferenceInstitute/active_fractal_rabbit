@@ -1,9 +1,4 @@
-"""Tests for the fair-frontier power / regime analysis (session 20).
-
-Locks the honest, clustered-bootstrap result: the fair AIF advantage is regime-bound —
-large with few travellers, vanishing at scale under a clean emission, re-emerging under
-observation noise at scale. No mocks; real deterministic synthetic sequences.
-"""
+"""Test paired clustered comparisons and fixed-observation smoothing sweeps."""
 
 from __future__ import annotations
 
@@ -139,9 +134,11 @@ def test_regime_map_headline_and_non_vacuity() -> None:
         gen_seeds=(2026, 2027),
         n_boot=300,
     )
-    # few travellers, clean emission: AIF is a seed-robust win
+    # With few travellers and the lowest smoothing, all draws clear the interval gate.
     assert r["aif_wins_few_travellers_clean"] is True
-    # at scale the clean-emission advantage vanishes, but noise restores it as a monotone gradient
+    assert r["sweep_axis"] == "model_smoothing"
+    assert not r["observations_perturbed"]
+    # At the largest count only the higher smoothing settings restore the advantage.
     assert r["aif_advantage_vanishes_at_scale_clean"] is True
     assert r["aif_advantage_persists_under_noise_at_scale"] is True
     assert r["noise_gradient_monotone_at_scale"] is True

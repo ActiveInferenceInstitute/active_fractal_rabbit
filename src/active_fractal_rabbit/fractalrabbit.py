@@ -6,6 +6,7 @@ import csv
 import hashlib
 import math
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -192,10 +193,21 @@ class FractalRabbitRunner:
             self.config.cache_dir / f"fractalrabbit-{self.config.upstream_commit[:12]}"
         )
 
+    @staticmethod
+    def _git_environment() -> dict[str, str]:
+        if os.environ.get("AFR_OFFLINE") == "1":
+            return os.environ | {
+                "GIT_ALLOW_PROTOCOL": "file",
+                "GIT_NO_LAZY_FETCH": "1",
+                "GIT_NO_REPLACE_OBJECTS": "1",
+            }
+        return os.environ.copy()
+
     def _git(self, *args: str, cwd: Path | None = None) -> str:
         result = subprocess.run(
             ["git", *args],
             cwd=self.source_dir if cwd is None else cwd,
+            env=self._git_environment(),
             check=True,
             capture_output=True,
             text=True,
@@ -232,22 +244,52 @@ class FractalRabbitRunner:
             cwd=checkout,
         )
 
-    def prepare(self) -> FractalRabbitBuild:
-        """Build a fresh private checkout and return its observed executable identity."""
-
-        java_exe, java_home = self._check_external_requirements()
-        self.config.cache_dir.mkdir(parents=True, exist_ok=True)
+    def _resolve_source(self, *, offline: bool) -> str:
+        """Resolve an admitted revision before staging a new private build."""
+        rev = self.config.upstream_commit
+        repo = self.config.upstream_repo
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", rev):
+            raise FractalRabbitUnavailable(
+                "Expected an unambiguous revision name or commit ID"
+            )
         if not self.source_dir.exists():
+            if offline:
+                raise FractalRabbitUnavailable(
+                    f"Offline source missing for {repo} at {rev}. Expected {self.source_dir}"
+                )
+            self.config.cache_dir.mkdir(parents=True, exist_ok=True)
             subprocess.run(
-                ["git", "clone", self.config.upstream_repo, str(self.source_dir)],
-                check=True,
-                text=True,
+                ["git", "clone", repo, str(self.source_dir)], check=True, text=True
             )
         self._admit_source()
-        self._git("fetch", "--all", "--tags")
-        requested = self._git(
-            "rev-parse", "--verify", f"{self.config.upstream_commit}^{{commit}}"
-        )
+        if not offline:
+            self._git("fetch", "--all", "--tags")
+        try:
+            resolved = self._git("rev-parse", "--verify", f"{rev}^{{commit}}")
+        except subprocess.CalledProcessError as exc:
+            raise FractalRabbitUnavailable(
+                f"Missing commit {rev} in {self.source_dir} from {repo}"
+            ) from exc
+        if not re.fullmatch(r"[0-9a-f]{40}", resolved) or (
+            re.fullmatch(r"[a-fA-F0-9]{40}", rev) and resolved != rev.lower()
+        ):
+            raise FractalRabbitUnavailable(
+                "Cached source does not match the requested pin"
+            )
+        return resolved
+
+    def prepare(self) -> FractalRabbitBuild:
+        """Build the requested source and record the fresh executable identity.
+
+        AFR_OFFLINE=1 forbids upstream fetches and puts Maven in offline mode.
+        Both modes enforce the same origin, source, tree and jar checks.
+        """
+        flag = os.environ.get("AFR_OFFLINE", "0")
+        if flag not in {"0", "1"}:
+            raise FractalRabbitUnavailable("AFR_OFFLINE must be 0 or 1")
+        offline = flag == "1"
+        java_exe, java_home = self._check_external_requirements()
+        requested = self._resolve_source(offline=offline)
         self._git("checkout", "--detach", requested)
         self._admit_source()
         commit = self._git("rev-parse", "HEAD")
@@ -256,7 +298,14 @@ class FractalRabbitRunner:
             raise FractalRabbitUnavailable(
                 "Checked-out HEAD differs from requested revision"
             )
-        maven_argv = ("mvn", "-q", "-DskipTests", "clean", "package")
+        maven_argv = (
+            "mvn",
+            *(("--offline",) if offline else ()),
+            "-q",
+            "-DskipTests",
+            "clean",
+            "package",
+        )
         with tempfile.TemporaryDirectory(
             prefix="fractalrabbit-build-", dir=self.config.cache_dir
         ) as temporary:
@@ -270,6 +319,7 @@ class FractalRabbitRunner:
                     str(self.source_dir.resolve()),
                     str(checkout),
                 ],
+                env=self._git_environment(),
                 check=True,
                 text=True,
             )

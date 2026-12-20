@@ -21,6 +21,7 @@ from .types import PipelineResult
 class Stage:
     name: str
     action: Callable[[], object]
+    report_fields: tuple[str, ...] = ()
 
 
 class StudyBlocked(RuntimeError):
@@ -40,7 +41,9 @@ def file_record(path: Path, root: Path) -> dict[str, object]:
     return record
 
 
-def _result(value: object, root: Path) -> dict[str, object]:
+def _result(
+    value: object, root: Path, report_fields: tuple[str, ...] = ()
+) -> dict[str, object]:
     if isinstance(value, PipelineResult):
         return {
             "run_id": value.run_id,
@@ -52,7 +55,16 @@ def _result(value: object, root: Path) -> dict[str, object]:
             },
         }
     if isinstance(value, Path):
-        return file_record(value, root)
+        if not report_fields:
+            return file_record(value, root)
+        # Bind selected outcome fields and the receipt to the same bytes.
+        content = value.read_bytes()
+        payload = json.loads(content)
+        return {
+            "path": display_path(value, root),
+            "sha256": hashlib.sha256(content).hexdigest(),
+            **{key: payload[key] for key in report_fields},
+        }
     if isinstance(value, Mapping):
         # Keep the runtime report compact. Never copy observations or large
         # analysis payloads into it. Their own producers retain the evidence.
@@ -125,6 +137,7 @@ def execute(
     print(f"Study report: {path}", flush=True)
     start = time.perf_counter()
     skip_external = ""
+    partial = False
     try:
         for stage, row in zip(stages, records, strict=True):
             if skip_external and stage.name.startswith("external:"):
@@ -138,12 +151,17 @@ def execute(
                 result = stage.action()
                 if stage.name == "preflight" and isinstance(result, dict):
                     skip_external = result.get("skip_external", "")
-                row.update(status="completed", result=_result(result, root))
+                outcome = _result(result, root, stage.report_fields)
+                incomplete = outcome.get("all_required_completed") is False
+                partial |= incomplete
+                row.update(
+                    status="partial" if incomplete else "completed", result=outcome
+                )
             finally:
                 row["elapsed_seconds"] = time.perf_counter() - stage_start
             payload["elapsed_seconds"] = time.perf_counter() - start
             _checkpoint(path, payload)
-        payload["status"] = "partial" if skip_external else "completed"
+        payload["status"] = "partial" if skip_external or partial else "completed"
         return 0
     except BaseException as exc:
         status = "failed"

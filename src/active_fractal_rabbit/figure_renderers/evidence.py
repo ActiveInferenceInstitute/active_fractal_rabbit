@@ -11,250 +11,168 @@ from matplotlib.lines import Line2D
 from ..figure_style import (
     ANNOTATION_FONT_SIZE,
     LEGEND_FONT_SIZE,
-    METRIC_FONT_SIZE,
     PANEL_HEADING_FONT_SIZE,
     SMALL_LABEL_FONT_SIZE,
     TICK_FONT_SIZE,
 )
-from .common import _clean_label, _fmt_stat
+from ..multiplicity_ledger import comparison_group_counts
+from .common import _clean_label
 
 
 def _multiplicity_ledger(
     summary: dict[str, object], path: Path, palette: dict[str, str]
 ) -> None:
-    """Uncorrected vs Holm-adjusted p for every directional comparison in the family."""
-
+    """Keep all pairs legible on a printed page as the family grows."""
     rows = summary.get("comparisons") or []
-    # Height scales with row count: several comparison_id labels exceed
-    # _clean_label's 26-char wrap width and render as 2 lines, which at the
-    # previous fixed figsize(12.8, 7.8) didn't leave enough per-row vertical
-    # budget and adjacent wrapped labels visually collided.
-    n_rows = len(rows) if isinstance(rows, list) else 0
-    fig, ax = plt.subplots(figsize=(12.8, max(7.8, 1.15 * max(n_rows, 1))))
-    if not isinstance(rows, list) or not rows:
+    counts = comparison_group_counts(rows)
+    names = {
+        "aif_regime": "Canonical regimes",
+        "sota_lane": "Canonical lanes",
+        "aif_regime_diagnostic": "Diagnostic regimes",
+        "sota_diagnostic": "Diagnostic cells",
+    }
+    keys = sorted(
+        counts, key=lambda k: list(names).index(k) if k in names else len(names)
+    )
+    blue, green, gray = (palette[k] for k in ("blue", "green", "gray"))
+    alpha = float(summary.get("alpha", 0.05))
+    q = float(summary.get("fdr_q", 0.1))
+    fig = plt.figure(figsize=(10.6, 7.6))
+    gs = fig.add_gridspec(
+        2,
+        1,
+        height_ratios=[1, 1.25],
+        hspace=0.36,
+        top=0.9,
+        bottom=0.16,
+        left=0.13,
+        right=0.96,
+    )
+    header = fig.add_subplot(gs[0])
+    header.axis("off")
+    fig.suptitle(
+        "Directional comparisons across one test family", fontweight="bold", y=0.985
+    )
+    ax = fig.add_subplot(gs[1])
+    columns = ["comparisons", "individual", "holm", "bh"]
+
+    def line(i, title, items, bold=False):
+        y = 1 - i / (len(keys) + 1)
+        for x, text in zip([-0.10, 0.46, 0.64, 0.82, 0.97], [title, *items]):
+            header.text(
+                x,
+                y,
+                str(text),
+                ha="left" if x < 0 else "center",
+                va="center",
+                transform=header.transAxes,
+                fontsize=SMALL_LABEL_FONT_SIZE,
+                fontweight="bold" if bold else "normal",
+            )
+
+    line(0, "Group", ["Tests", "Individual", "Holm", "BH"], True)
+    ordered = []
+    mids = []
+    letters = []
+    for i, k in enumerate(keys, 1):
+        letter = chr(64 + i)
+        group = sorted(
+            (r for r in rows if r.get("family", "unclassified") == k),
+            key=lambda r: float(r.get("uncorrected_p", 1.0)),
+        )
+        start = len(ordered)
+        ordered.extend(group)
+        line(
+            i,
+            letter + "   " + names.get(k, k.replace("_", " ")),
+            [counts[k][c] for c in columns],
+        )
+        mids.append(start + (len(group) - 1) / 2)
+        letters.append(letter)
+        if i > 1:
+            ax.axvline(start - 0.5, color=gray, alpha=0.35, lw=1)
+    line(
+        len(keys) + 1,
+        "All comparisons",
+        [sum(x[c] for x in counts.values()) for c in columns],
+        True,
+    )
+    for i in (0.5, len(keys) + 0.5):
+        header.plot(
+            [-0.1, 1],
+            [1 - i / (len(keys) + 1)] * 2,
+            transform=header.transAxes,
+            clip_on=False,
+            color=gray,
+            lw=1,
+            alpha=0.55,
+        )
+    if ordered and all(
+        all(k in row for k in ("uncorrected_p", "holm_adjusted_p")) for row in ordered
+    ):
+        raw = np.array([r["uncorrected_p"] for r in ordered], dtype=float)
+        holm = np.array([r["holm_adjusted_p"] for r in ordered], dtype=float)
+        idx = np.arange(len(ordered))
+        # Offset markers horizontally so identical p-values remain visible.
+        ax.set_yscale("log")
+        ax.axhline(alpha, color=gray, lw=1.2, ls="--", label=f"α = {alpha:g}")
+        ax.plot(
+            [idx - 0.24, idx + 0.24],
+            [raw, holm],
+            color=gray,
+            alpha=0.55,
+            lw=1.3,
+            zorder=1,
+        )
+        ax.scatter(idx - 0.24, raw, s=42, color=blue, label="Raw p", zorder=2)
+        keep = np.array([bool(r.get("holm_survives")) for r in ordered])
+        for mask, color, text, fill in [
+            (~keep, gray, "Holm p", "white"),
+            (keep, green, "Holm survivor", green),
+        ]:
+            ax.scatter(
+                idx[mask] + 0.24,
+                holm[mask],
+                marker="D",
+                s=53,
+                facecolors=fill,
+                edgecolors=color,
+                label=text,
+                zorder=3,
+            )
+        ax.set_xticks(mids, letters)
+        ax.set_xlim(-0.6, len(ordered) - 0.4)
+        ax.set_ylabel("One-sided p")
+        ax.grid(axis="y", alpha=0.18)
+        ax.legend(
+            loc="upper center",
+            bbox_to_anchor=(0.50, -0.15),
+            ncol=4,
+            fontsize=LEGEND_FONT_SIZE,
+            frameon=False,
+            columnspacing=1.0,
+            handletextpad=0.35,
+            handlelength=1.4,
+        )
+    else:
+        ax.axis("off")
         ax.text(
             0.5,
             0.5,
-            "multiplicity ledger unavailable",
+            "Paired p-values unavailable",
             ha="center",
             va="center",
             transform=ax.transAxes,
         )
-        ax.set_xticks([])
-        ax.set_yticks([])
-        fig.tight_layout()
-        fig.savefig(path)
-        plt.close(fig)
-        return
-
-    alpha = float(summary.get("alpha", 0.05))
-    ordered = sorted(rows, key=lambda r: float(r.get("uncorrected_p", 1.0)))
-    labels = [_clean_label(r.get("comparison_id", "?"), width=26) for r in ordered]
-    floor = 1e-3
-    raw = [max(float(r.get("uncorrected_p", 1.0)), floor) for r in ordered]
-    holm = [max(float(r.get("holm_adjusted_p", 1.0)), floor) for r in ordered]
-    y = np.arange(len(ordered))
-
-    ax.hlines(
-        y, raw, holm, color=palette.get("gray", "#888888"), lw=2.0, alpha=0.6, zorder=1
-    )
-    ax.scatter(
-        raw,
-        y,
-        s=70,
-        color=palette.get("blue", "#2c6fbb"),
-        label="uncorrected p",
-        zorder=3,
-    )
-    holm_colors = [
-        palette.get("green", "#2e8b57")
-        if bool(r.get("holm_survives"))
-        else palette.get("red", "#c0392b")
-        for r in ordered
-    ]
-    ax.scatter(holm, y, s=70, marker="D", color=holm_colors, zorder=3)
-    ax.axvline(alpha, color="#111111", ls="--", lw=1.3, zorder=2)
-    ax.annotate(
-        f"alpha={alpha:g}",
-        xy=(alpha, 0.04),
-        xycoords=("data", "axes fraction"),
-        xytext=(6, 0),
-        textcoords="offset points",
-        va="bottom",
-        ha="left",
+    header.text(
+        0.45,
+        -0.24,
+        f"Individual = source gate passed     ·     Holm α = {alpha:g}     ·     BH q = {q:g}",
+        transform=header.transAxes,
+        ha="center",
         fontsize=SMALL_LABEL_FONT_SIZE,
-        color="#111111",
-        bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.78, "pad": 1.0},
+        color=gray,
     )
-    for idx, (yi, r) in enumerate(zip(y, ordered)):
-        if bool(r.get("individually_clears")):
-            ax.text(
-                floor * 1.28,
-                yi,
-                "clears uncorrected",
-                ha="left",
-                va="center",
-                fontsize=SMALL_LABEL_FONT_SIZE,
-                color=palette.get("blue", "#2c6fbb"),
-                fontweight="bold",
-                bbox={
-                    "facecolor": "white",
-                    "edgecolor": "none",
-                    "alpha": 0.82,
-                    "pad": 1.4,
-                },
-                clip_on=False,
-            )
-        elif float(r.get("uncorrected_p", 1.0)) < alpha:
-            # p is left of the alpha line but the clustered CI straddles zero, so
-            # it is NOT counted as an uncorrected clearer — label it in place so
-            # the p<alpha circle does not read as contradicting "clearers=0".
-            # Anchored past this row's own Holm-adjusted marker (holm[idx], which
-            # is >= the uncorrected p by construction) rather than past the
-            # uncorrected marker, so the label can never occlude either marker or
-            # the connecting line for this row (see NOTE(F6-12) below for the
-            # same occlusion bug in the sota-lane annotation).
-            ax.text(
-                holm[idx] * 1.28,
-                yi,
-                "p<alpha but CI straddles 0",
-                ha="left",
-                va="center",
-                fontsize=ANNOTATION_FONT_SIZE,
-                color=palette.get("gray", "#595959"),
-                bbox={
-                    "facecolor": "white",
-                    "edgecolor": "none",
-                    "alpha": 0.82,
-                    "pad": 1.2,
-                },
-                clip_on=False,
-            )
-        elif raw[idx] >= 0.98 and holm[idx] >= 0.999:
-            # Both markers round to ~1 and overlap almost exactly at this
-            # scale, so the dumbbell (circle + line + diamond) visually
-            # collapses to a single diamond. Annotate explicitly rather than
-            # relying on the reader to infer near-equality from marker
-            # occlusion.
-            ax.text(
-                holm[idx] * 1.28,
-                yi,
-                "p ≈ p_adj ≈ 1",
-                ha="left",
-                va="center",
-                fontsize=ANNOTATION_FONT_SIZE,
-                color=palette.get("gray", "#595959"),
-                fontstyle="italic",
-                bbox={
-                    "facecolor": "white",
-                    "edgecolor": "none",
-                    "alpha": 0.82,
-                    "pad": 1.2,
-                },
-                clip_on=False,
-            )
-    ax.set_xscale("log")
-    x_max = max(max(holm), alpha) * 1.7
-    ax.set_xlim(floor * 0.72, x_max)
-    ax.axvspan(alpha, x_max, color=palette.get("gray", "#888888"), alpha=0.08, zorder=0)
-    # NOTE(F6-12): the "Holm penalty" explanation previously lived in an
-    # ax.annotate arrow box anchored on the top dumbbell — it occluded the
-    # sota-lane Holm diamond and its connector. The explanation now lives as a
-    # line in the bottom-left info box (fig.text below), which sits in reserved
-    # whitespace and cannot cover any marker.
-    ax.set_yticks(y)
-    # linespacing=0.85 (matplotlib default 1.2) tightens 2-line wrapped
-    # labels so they fit the per-row vertical budget without needing as much
-    # figure-height growth; combined with the taller figsize above.
-    ax.set_yticklabels(labels, fontsize=TICK_FONT_SIZE, linespacing=0.85)
-    ax.set_xlabel(
-        "one-sided p-value (log scale; lower = stronger)", fontsize=METRIC_FONT_SIZE
-    )
-    holm_survivors = int(summary.get("holm", {}).get("n_survivors", 0))
-    bh_survivors = int(summary.get("benjamini_hochberg", {}).get("n_survivors", 0))
-    family_size = int(summary.get("family_size", len(ordered)))
-    headline = (
-        summary.get("headline", {}) if isinstance(summary.get("headline"), dict) else {}
-    )
-    partial = (
-        summary.get("partial_observability_positive", {})
-        if isinstance(summary.get("partial_observability_positive"), dict)
-        else {}
-    )
-    ax.set_title(
-        f"Multiplicity correction: {holm_survivors}/{family_size} comparisons survive Holm",
-        loc="left",
-        fontsize=SMALL_LABEL_FONT_SIZE,
-        fontweight="bold",
-        pad=10,
-    )
-    fig.text(
-        0.02,
-        0.055,
-        "\n".join(
-            [
-                f"family={family_size}; uncorrected clearers (p<alpha AND clustered CI>0)={headline.get('n_uncorrected_clearers', 0)}",
-                "Holm penalty: p multiplied by rank within family",
-                f"Holm survivors={holm_survivors}; BH(q={_fmt_stat(summary.get('fdr_q'), 2)}) survivors={bh_survivors}",
-                f"top clearer Holm p={_fmt_stat(headline.get('max_clearer_holm_adjusted_p'))}",
-                (
-                    "partial-observability sign bound="
-                    f"{_fmt_stat(partial.get('sign_test_bound'), 6)}; "
-                    f"Bonferroni alpha={_fmt_stat(partial.get('bonferroni_per_comparison_threshold'), 6)}"
-                ),
-            ]
-        ),
-        ha="left",
-        va="bottom",
-        fontsize=ANNOTATION_FONT_SIZE,
-        color="#222222",
-        bbox={"facecolor": "white", "edgecolor": "#BBBBBB", "alpha": 0.86, "pad": 4.0},
-    )
-    survivor_label = (
-        "Holm survivor" if holm_survivors else "Holm survivor (none in this family)"
-    )
-    legend_handles = [
-        Line2D(
-            [0],
-            [0],
-            marker="o",
-            linestyle="none",
-            markerfacecolor=palette.get("blue", "#2c6fbb"),
-            markeredgecolor=palette.get("blue", "#2c6fbb"),
-            markersize=8,
-            label="uncorrected p",
-        ),
-        Line2D(
-            [0],
-            [0],
-            marker="D",
-            linestyle="none",
-            markerfacecolor=palette.get("red", "#D55E00"),
-            markeredgecolor=palette.get("red", "#D55E00"),
-            markersize=8,
-            label="Holm-adjusted p (fails alpha)",
-        ),
-        Line2D(
-            [0],
-            [0],
-            marker="D",
-            linestyle="none",
-            markerfacecolor=palette.get("green", "#009E73"),
-            markeredgecolor=palette.get("green", "#009E73"),
-            markersize=8,
-            label=survivor_label,
-        ),
-    ]
-    ax.legend(
-        handles=legend_handles,
-        loc="upper center",
-        bbox_to_anchor=(0.70, -0.17),
-        ncol=3,
-        fontsize=LEGEND_FONT_SIZE,
-        frameon=False,
-    )
-    ax.invert_yaxis()
-    fig.tight_layout(rect=(0, 0.24, 1, 1))
     fig.savefig(path)
     plt.close(fig)
 

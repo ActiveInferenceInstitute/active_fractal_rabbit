@@ -12,7 +12,12 @@ from pathlib import Path
 
 from .config import load_config
 from .sota_program_harness import canonical_run_parameter_violations
-from .variable_provenance import format_fmt, format_fmt6, write_token_provenance
+from .variable_provenance import (
+    format_fmt,
+    format_fmt6,
+    write_token_provenance,
+    study_result_tokens,
+)
 
 PAPER_TITLE = (
     "Active FractalRabbit: A Synthetic Benchmark for Belief Filtering Under "
@@ -1499,6 +1504,19 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         ),
         "FIG_CAPTION_DATAFLOW": _caption(entries, "dataflow"),
     }
+    variables.update(
+        study_result_tokens(
+            {
+                "model_comparison_leaderboard": model_comparison,
+                "structure_recovery_analysis": structure,
+                "forward_gates_summary": forward_gates,
+                "hardened_anomaly_analysis": hardened_anomaly,
+                "factorial_pymdp_analysis_fixture": factorial_pymdp,
+                "privacy_utility_frontier_repeats": privacy_utility_repeats,
+                "multiplicity_ledger": multiplicity,
+            }
+        )
+    )
     variables.update(_gnn_variables(root))
     return variables
 
@@ -1783,29 +1801,19 @@ def _fmt_nullable(value: object) -> str:
 
 
 def _factorial_table(rows: object) -> str:
-    if not isinstance(rows, list) or not rows:
-        return "| model | implemented | mean predictive loss | interpretability surface |\n| --- | --- | --- | --- |\n"
+    """Keep the prediction target and denominator adjacent to each loss."""
     lines = [
-        "| model | implemented | mean predictive loss (nats) | interpretability surface |",
-        "| --- | --- | --- | --- |",
+        "| model | prediction target | scored rows | loss (nats) |",
+        "| --- | --- | ---: | ---: |",
     ]
-    for row in rows:
+    for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict):
             continue
-        loss = row.get("mean_predictive_loss")
-        loss_text = (
-            f"{float(loss):.3f}"
-            if isinstance(loss, int | float)
-            else _status_cell(row.get("status", "n/a"))
-        )
-        lines.append(
-            "| `{model}` | {implemented} | {loss} | {surface} |".format(
-                model=row.get("model", "unknown"),
-                implemented="yes" if row.get("implemented") else "planned",
-                loss=loss_text,
-                surface=str(row.get("interpretability_surface", "")),
-            )
-        )
+        name = row.get("model", "unknown")
+        target = row.get("prediction_target") or "unavailable"
+        n = _fmt_nullable(row.get("n_scored_steps"))
+        loss = _fmt_nullable(row.get("mean_predictive_loss"))
+        lines.append(f"| `{name}` | {target} | {n} | {loss} |")
     return "\n".join(lines)
 
 

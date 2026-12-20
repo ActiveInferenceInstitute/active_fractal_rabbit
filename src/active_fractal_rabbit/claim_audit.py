@@ -363,9 +363,11 @@ def audit_claims(
     # bare count. The count alone was decorative: it was computed but never made
     # inspectable, so a reviewer could not see WHICH high-risk claims carry no
     # supporting category (artifact/citation/numeric/formal/limitation/roadmap).
-    # This listing is deliberately load-bearing for human review even though the
-    # gate verdict below stays derived from ``violations`` (an unsupported
-    # high-risk claim is a coverage gap to triage, not an automatic hard fail).
+    # The same gap must fail both the CLI and the generated-artifact test.
+    violations.extend(
+        f"{record['location']}: unsupported high-risk claim ({', '.join(record['risk_families'])}): {record['text']}"
+        for record in unsupported_high_risk
+    )
     unsupported_high_risk_claims = [
         {
             "location": record["location"],

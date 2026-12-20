@@ -1,10 +1,8 @@
 """Anticipatory gap-filling recovery: when can latent inference beat persistence?
 
 The persistence null (predict the previous true cell) is a deceptively strong
-oracle: it is *handed* the true previous cell. A fully location-blind filter
-never observes location, so its belief stays diffuse under a weaker information
-set; this module reports that benchmark-specific information asymmetry rather
-than papering over it.
+oracle. After each traveller's initial report it receives the previous true
+cell. In the blind comparison the filters see only the first location.
 
 The realistic scenario to test is **gap-filling**: in sporadic mobility
 reporting, location is observed at sparse reports and missing in between. Both a
@@ -16,11 +14,9 @@ null if propagation or speed conditioning fails to clear the oracle baseline.
 
 Two honesty boundaries are load-bearing here:
 
-- Speed is derived from inter-report displacement, so it is a strong kinematic
-  cue for *whether* the cell changed. We treat it as a legitimate observation
-  (a speed sensor independent of a position fix), but we report the limit lane,
-  the gap-filling lane, a speed-free ablation, and the sign of the measured
-  skill so the cue's contribution is never hidden or promoted by prose alone.
+- Speed comes from inter-report displacement. Both filters retain the same
+  observation channels. The speed-conditioned filter additionally uses
+  destination speed to select the transition matrix.
 - Every number is a synthetic-data software measurement on the pinned simulator,
   never empirical mobility validation.
 """
@@ -235,6 +231,8 @@ class AnticipatoryResult:
     blind_persistence_skill_scrp: float
     speed_slice_off_diagonal: list[float]
     skill_by_speed_cat: dict[int, float]
+    n_blind_steps: int | None = None
+    n_initial_reports: int | None = None
 
 
 def run_anticipatory_analysis(
@@ -273,8 +271,8 @@ def run_anticipatory_analysis(
     flat_b = _brier_on(flat_post, cells, gaps)
     scrp_b = _brier_on(scrp_post, cells, gaps)
 
-    # Limit regime: location hidden everywhere (non-first). Persistence is the
-    # oracle null over all non-first steps.
+    # All reports are scored. At the first report the filter observes location
+    # and persistence uses a base-rate fallback.
     blind = ~first
     blind_flat = _filter(
         full_model, sequence, gaps=blind, location_index=location_index
@@ -286,7 +284,7 @@ def run_anticipatory_analysis(
     blind_flat_skill = skill_score(_brier_on_all(blind_flat, cells), blind_pb)
     blind_scrp_skill = skill_score(_brier_on_all(blind_scrp, cells), blind_pb)
 
-    # Skill vs persistence per speed category on the gap steps (where the win lives).
+    # Skill vs persistence per speed category on the gap steps.
     skill_by_cat: dict[int, float] = {}
     for k in range(sequence.num_speed_categories):
         cat_mask = gaps & (speed == k)
@@ -309,6 +307,8 @@ def run_anticipatory_analysis(
         blind_persistence_skill_scrp=blind_scrp_skill,
         speed_slice_off_diagonal=slice_off_diagonal_mass(speed_b),
         skill_by_speed_cat=skill_by_cat,
+        n_blind_steps=n,
+        n_initial_reports=int(first.sum()),
     )
 
 
@@ -363,6 +363,12 @@ def run_and_write_anticipatory(
     payload = anticipatory_payload(
         result, source=source, gap_fraction=gap_fraction, seed=config.seed
     )
+    fixture = config.fractalrabbit.fixture_csv
+    payload["source_label"] = (
+        "fixture"
+        if fixture is not None and obs_path.resolve() == Path(fixture).resolve()
+        else "supplied simulation"
+    )
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
@@ -374,7 +380,19 @@ def run_and_write_anticipatory(
 def anticipatory_payload(
     result: AnticipatoryResult, *, source: str, gap_fraction: float, seed: int
 ) -> dict[str, object]:
-    """JSON-safe artifact summarizing the limit finding and the gap-filling win."""
+    """Report the two Brier-skill contrasts with their distinct scoring masks."""
+
+    blind_edge = (
+        result.blind_persistence_skill_scrp - result.blind_persistence_skill_flat
+    )
+    if not np.isfinite(blind_edge):
+        direction = "The effect of conditioning transitions on speed is unavailable."
+    elif blind_edge > 0:
+        direction = "Conditioning transitions on speed raises skill relative to the flat transition."
+    elif blind_edge < 0:
+        direction = "Conditioning transitions on speed lowers skill relative to the flat transition."
+    else:
+        direction = "Conditioning transitions on speed leaves skill unchanged."
 
     return {
         "schema": ANTICIPATORY_SCHEMA,
@@ -383,6 +401,8 @@ def anticipatory_payload(
         "seed": seed,
         "n_gap_steps": result.n_gap_steps,
         "gap_filling": {
+            "n_scored_steps": result.n_gap_steps,
+            "scoring_scope": "masked non-first reports, persistence holds the last reported cell",
             "persistence_brier": result.persistence_brier_gap,
             "flat_brier": result.flat_brier_gap,
             "scrp_brier": result.scrp_brier_gap,
@@ -391,12 +411,15 @@ def anticipatory_payload(
             "speed_clamp_edge": result.scrp_skill_gap - result.flat_skill_gap,
         },
         "location_blind_limit": {
+            "n_scored_steps": result.n_blind_steps,
+            "n_initial_reports": result.n_initial_reports,
+            "speed_clamp_edge": blind_edge,
             "flat_skill_vs_persistence": result.blind_persistence_skill_flat,
             "scrp_skill_vs_persistence": result.blind_persistence_skill_scrp,
             "note": (
-                "Persistence is handed the true previous cell; a location-blind filter "
-                "cannot match that oracle, so skill here is typically negative. Speed "
-                "narrows but does not close the gap."
+                "All reports count. The filters see each traveller's first location only. "
+                "Persistence uses the base rate first and the true previous cell thereafter. "
+                + direction
             ),
         },
         "speed_slice_off_diagonal_mass": result.speed_slice_off_diagonal,
@@ -405,8 +428,8 @@ def anticipatory_payload(
         },
         "caveat": (
             "Gap-filling recovery measured on the pinned synthetic simulator. Speed is "
-            "derived from inter-report displacement, so it is a strong kinematic cue for "
-            "whether the cell changed; this is disclosed, not hidden. All numbers are "
+            "derived from inter-report displacement and enters both filters as an observation. "
+            "Only the speed-conditioned transition uses it for propagation. All numbers are "
             "synthetic-data software measurements, not empirical mobility validation."
         ),
     }

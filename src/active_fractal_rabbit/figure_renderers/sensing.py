@@ -22,66 +22,58 @@ def _anticipatory(
         constrained_layout=True,
         gridspec_kw={"width_ratios": [1.2, 1.0, 1.0]},
     )
-    off = summary.get("speed_slice_off_diagonal_mass") or [0, 0, 0, 0]
+    off = summary.get("speed_slice_off_diagonal_mass") or []
     bins = list(range(len(off)))
     axes[0].bar(bins, off, color=palette["blue"])
+    if not off:
+        axes[0].text(
+            0.5,
+            0.5,
+            "Unavailable",
+            ha="center",
+            va="center",
+            transform=axes[0].transAxes,
+        )
+        axes[0].set_yticks([])
     axes[0].set_xticks(bins)
     axes[0].set_xlabel("speed category")
     axes[0].set_ylabel("mean off-diagonal column mass")
-    # Shortened, left-anchored, smaller title so it no longer overprints this
-    # panel's own y-label or bleeds into the middle panel's y-label (F6-8).
     axes[0].set_title(
-        "Move propensity per speed slice", loc="left", fontsize=SMALL_LABEL_FONT_SIZE
+        "Move propensity by speed", loc="left", fontsize=SMALL_LABEL_FONT_SIZE
     )
 
-    gap = summary.get("gap_filling", {})
-    blind = summary.get("location_blind_limit", {})
-    gap_labels = ["flat", "speed-clamp"]
-    gap_values = [
-        float(gap.get("flat_skill_vs_persistence", 0.0)),
-        float(gap.get("scrp_skill_vs_persistence", 0.0)),
-    ]
-    blind_labels = ["flat", "speed-clamp"]
-    blind_values = [
-        float(blind.get("flat_skill_vs_persistence", 0.0)),
-        float(blind.get("scrp_skill_vs_persistence", 0.0)),
-    ]
-    gap_colors = [palette["green"], palette["purple"]]
-    axes[1].bar(range(len(gap_values)), gap_values, color=gap_colors)
-    axes[1].axhline(0.0, color=palette["gray"], linewidth=1.0)
-    axes[1].set_xticks(range(len(gap_values)))
-    axes[1].set_xticklabels(gap_labels, fontsize=TICK_FONT_SIZE)
-    gap_span = max(0.06, max(abs(value) for value in gap_values) * 1.55)
-    axes[1].set_ylim(-gap_span, gap_span)
-    axes[1].set_ylabel("gap-filling skill vs persistence")
-    axes[1].set_title("Gap-filling skill", loc="left", fontsize=SMALL_LABEL_FONT_SIZE)
-    for idx, value in enumerate(gap_values):
-        axes[1].text(
-            idx,
-            value + (0.006 if value >= 0 else -0.006),
-            f"{value:+.3f}",
-            ha="center",
-            va="bottom" if value >= 0 else "top",
-            fontsize=SMALL_LABEL_FONT_SIZE,
-            fontweight="bold",
-        )
-    axes[2].bar(
-        range(len(blind_values)),
-        blind_values,
-        color=[palette["gray"], palette["orange"]],
-    )
-    axes[2].axhline(0.0, color=palette["gray"], linewidth=1.0)
-    axes[2].set_xticks(range(len(blind_values)))
-    axes[2].set_xticklabels(blind_labels, fontsize=TICK_FONT_SIZE)
-    axes[2].set_ylabel("blind-lane skill vs persistence")
-    axes[2].set_title(
-        "Location-blind limit", loc="left", fontsize=SMALL_LABEL_FONT_SIZE
-    )
-    blind_low = min(blind_values + [0.0])
-    axes[2].set_ylim(blind_low * 1.12 if blind_low < 0 else -1.0, 2.0)
+    for ax, key, title in (
+        (axes[1], "gap_filling", "Masked reports"),
+        (axes[2], "location_blind_limit", "Initial location only"),
+    ):
+        lane = summary.get(key, {})
+        values = [
+            lane.get(f"{model}_skill_vs_persistence") for model in ("flat", "scrp")
+        ]
+        ax.set_title(title, loc="left", fontsize=SMALL_LABEL_FONT_SIZE)
+        if not all(isinstance(x, int | float) and np.isfinite(x) for x in values):
+            ax.text(
+                0.5,
+                0.5,
+                "Unavailable",
+                ha="center",
+                va="center",
+                transform=ax.transAxes,
+            )
+            ax.set_xticks([])
+            ax.set_yticks([])
+            continue
+        bars = ax.bar([0, 1], values, color=[palette["green"], palette["purple"]])
+        ax.axhline(0.0, color=palette["gray"], linewidth=1.0)
+        ax.set_xticks([0, 1], ["Flat", "By speed"], fontsize=TICK_FONT_SIZE)
+        ax.set_xlabel("Transition")
+        ax.set_ylabel("Brier skill vs persistence")
+        span = max(max(values) - min(values), max(map(abs, values)), 0.01)
+        ax.set_ylim(min(0, *values) - 0.25 * span, max(0, *values) + 0.25 * span)
+        ax.bar_label(bars, fmt="%+.3f", padding=4, fontsize=SMALL_LABEL_FONT_SIZE)
 
     fig.suptitle(
-        "Anticipatory recovery (synthetic software measurements)",
+        "Cell recovery from synthetic reports. Positive skill favors the filter.",
         fontsize=SMALL_LABEL_FONT_SIZE,
     )
     fig.savefig(path)

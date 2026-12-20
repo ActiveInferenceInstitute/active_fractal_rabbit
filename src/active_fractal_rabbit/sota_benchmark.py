@@ -749,17 +749,26 @@ def _minimization_ok(path: Path) -> bool | None:
 
 
 def _integrity_ok(path: Path) -> bool | None:
-    """Integrity diagnostics pass when the poisoning monitor detects gross and
-    moderate stream tampering (defensive self-monitoring works)."""
+    """Require both paired protocols and controls, with validated seed ranges."""
+    from .artifact_checks import _unique_object
+    from .integrity_checks import validate_integrity
 
-    data = _load_json(path)
-    if data is None:
+    if path.is_symlink() or not path.is_file():
         return None
-    gross = data.get("gross_poisoning_detected")
-    moderate = data.get("moderate_poisoning_detected")
-    if not isinstance(gross, bool) or not isinstance(moderate, bool):
+    try:
+        data = json.loads(path.read_bytes(), object_pairs_hook=_unique_object)
+        validate_integrity(data)
+        return data["combined_integrity_gate_passed"]
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        IndexError,
+        AttributeError,
+        ArithmeticError,
+    ):
         return None
-    return bool(gross and moderate)
 
 
 def _full_stream_rows_from_artifacts(runs: Path) -> list[dict[str, object]]:

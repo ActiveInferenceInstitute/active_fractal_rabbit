@@ -78,6 +78,7 @@ from .release import (
     REQUIRED_ANALYSIS_PATHS,
 )
 from .robustness import (
+    VarianceGeneration,
     candidate_commits_from_repo,
     make_upstream_candidate_runner,
     run_and_write_upstream_sensitivity,
@@ -226,6 +227,7 @@ class Study:
         self.inputs = {}
         self.external_config = self._input(self.external, "external")
         self.external_result: PipelineResult | None = None
+        self.variance_generation: VarianceGeneration | None = None
         self.fixture_result: PipelineResult
         self.realizations: dict[str, Path] = {}
         if lane != "external":
@@ -297,6 +299,9 @@ class Study:
         )
 
     def _preflight(self):
+        self.external_result = None
+        self.realizations.clear()
+        self.variance_generation = None
         print_preflight()
         if self.lane != "fixture":
             ready, reasons = external_lane_status()
@@ -341,6 +346,36 @@ class Study:
     def _fixture_pipeline(self):
         self.fixture_result = run_pipeline_from_path(self.fixture)
         return self.fixture_result
+
+    def _variance_bands(self):
+        self.variance_generation = None
+        if self.external_result is not None:
+            path, config = self.external, self.external_config
+        else:
+            path, config = self.fixture, self.fixture_config
+        generation = VarianceGeneration(
+            config.fractalrabbit.execution, config.robustness.n_realizations
+        )
+        result = run_and_write_variance_bands(
+            path,
+            self.runs / "variance_bands.json",
+            n_realizations=generation.n_realizations,
+            generation=generation,
+        )
+        self.variance_generation = generation
+        return result
+
+    def _privacy_repeats(self):
+        if self.variance_generation is None:
+            raise RuntimeError(
+                "privacy repeats require the current variance generation"
+            )
+        return run_and_write_privacy_utility_repeats(
+            self.fixture,
+            self.runs / "privacy_utility_frontier_repeats.json",
+            project_root=ROOT,
+            generation=self.variance_generation,
+        )
 
     def _upstream(self):
         config = self.external_config
@@ -433,15 +468,6 @@ class Study:
                 runs / "privacy_utility_frontier.json",
             ),
         )
-        yield Stage(
-            "fixture:privacy_utility_repeats",
-            partial(
-                run_and_write_privacy_utility_repeats,
-                fixture,
-                runs / "privacy_utility_frontier_repeats.json",
-                project_root=ROOT,
-            ),
-        )
         yield from self._observation_stages(
             (
                 ("hardened_anomaly", run_and_write_hardened_anomaly),
@@ -451,14 +477,21 @@ class Study:
         )
         yield Stage(
             "fixture:variance_bands",
-            lambda: run_and_write_variance_bands(
-                self.external if self.external_result else fixture,
-                runs / "variance_bands.json",
-                n_realizations=(
-                    self.external_config
-                    if self.external_result
-                    else self.fixture_config
-                ).robustness.n_realizations,
+            self._variance_bands,
+            report_fields=("generation_id", "execution", "n_realizations"),
+        )
+        yield Stage(
+            "fixture:privacy_utility_repeats",
+            self._privacy_repeats,
+            report_fields=(
+                "generation_id",
+                "execution",
+                "status",
+                "required_realization_count",
+                "all_required_completed",
+                "completed_count",
+                "unavailable_count",
+                "independent_repeats",
             ),
         )
         yield Stage(

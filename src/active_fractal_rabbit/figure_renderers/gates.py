@@ -445,67 +445,69 @@ def _latent_mode_recovery(
 def _factorial_model_gate_matrix(
     summary: dict[str, object], path: Path, palette: dict[str, str]
 ) -> None:
-    metrics = _factorial_metrics(summary)
-    rows = (
-        [row for row in summary.get("model_rows", []) if isinstance(row, dict)]
-        if isinstance(summary, dict)
-        else []
+    """Keep unlike losses on independent axes, with counts for each model."""
+    rows = {
+        row["model"]: row
+        for row in summary.get("model_rows", [])
+        if isinstance(row, dict) and "model" in row
+    }
+    groups = (
+        (
+            "Single-factor report",
+            "blue",
+            (
+                ("reference_filter", "Reference"),
+                ("single_factor_pymdp", "pymdp"),
+            ),
+        ),
+        ("Factorial report", "purple", (("factorial_pymdp", "Factorial\npymdp"),)),
+        (
+            "Spatial cell",
+            "green",
+            (
+                ("switching_hmm", "Markov"),
+                ("particle_state_space", "Mixture"),
+                ("persistence", "Persistence"),
+            ),
+        ),
     )
-    fig, ax = plt.subplots(figsize=(11.2, 5.4))
-    losses: list[tuple[str, float]] = []
-    for row in rows:
-        value = row.get("mean_predictive_loss")
-        if isinstance(value, int | float):
-            losses.append((str(row.get("model", "model")), float(value)))
-    persistence = metrics.get("persistence_mean_predictive_loss")
-    if metrics and losses:
-        best = str(summary.get("best_model", ""))
-        names = [name for name, _ in losses]
-        values = [value for _, value in losses]
-        colors = [
-            palette["green"] if name == best else palette["blue"] for name in names
-        ]
-        positions = np.arange(len(names))
-        ax.bar(positions, values, color=colors)
-        if isinstance(persistence, int | float):
-            ax.axhline(
-                float(persistence),
-                color=palette["gray"],
-                linestyle="--",
-                linewidth=1.0,
-                label="persistence null",
+    fig, axes = plt.subplots(
+        1, 3, figsize=(15.4, 5.5), width_ratios=[2.0, 1.6, 2.9], constrained_layout=True
+    )
+    for ax, (fallback, color, models) in zip(axes, groups, strict=True):
+        labels = []
+        target = fallback
+        values = []
+        for key, label in models:
+            row = rows.get(key, {})
+            value = row.get("mean_predictive_loss")
+            if not isinstance(value, int | float) or not np.isfinite(value):
+                continue
+            target = row.get("prediction_target", fallback)
+            count = row.get("n_scored_steps")
+            if isinstance(count, int | float):
+                label += f"\nn = {int(count):,}"
+            labels.append(label)
+            values.append(value)
+        ax.set_title(str(target).capitalize(), fontsize=METRIC_FONT_SIZE)
+        if not values:
+            ax.text(
+                0.5,
+                0.5,
+                "Unavailable",
+                ha="center",
+                va="center",
+                transform=ax.transAxes,
             )
-            ax.legend(loc="best", fontsize=LEGEND_FONT_SIZE)
-        ax.set_xticks(positions)
-        ax.set_xticklabels(
-            [name.replace("_", "\n") for name in names], fontsize=TICK_FONT_SIZE
-        )
-        ax.set_ylabel("mean next-observation loss (nats)")
-        gate_text = str(summary.get("performance_gate", "factorial gate")).replace(
-            "_", " "
-        )
-        best_model = str(summary.get("best_model", "")).replace("_", " ")
-        # Self-define the gate so "cleared current lane" is not misread as an
-        # overall win: factorial pymdp leads only its own pymdp lane here; the
-        # bars show it losing to the stronger baselines, whose best is named.
-        subtitle = (
-            f"{gate_text}\n(leads its own pymdp lane; does NOT lead overall"
-            + (f" — best model: {best_model}" if best_model else "")
-            + ")"
-        )
-        ax.set_title(subtitle, fontsize=SMALL_LABEL_FONT_SIZE)
-    else:
-        ax.text(
-            0.5,
-            0.5,
-            "factorial model gate unavailable",
-            ha="center",
-            va="center",
-            transform=ax.transAxes,
-        )
-        ax.set_xticks([])
-        ax.set_yticks([])
-    fig.suptitle("Factorial pymdp vs stronger baselines")
-    fig.tight_layout()
+            ax.set_xticks([])
+            ax.set_yticks([])
+            continue
+        bars = ax.bar(range(len(values)), values, width=0.60, color=palette[color])
+        ax.set_xticks(range(len(values)), labels, fontsize=SMALL_LABEL_FONT_SIZE)
+        ax.set_ylim(0, max(values) * 1.2 or 1)
+        ax.margins(x=0.13)
+        ax.bar_label(bars, fmt="%.3f", padding=5, fontsize=ANNOTATION_FONT_SIZE)
+    axes[0].set_ylabel("Mean loss (nats)")
+    fig.suptitle("Predictive loss by target, with a separate scale for each panel")
     fig.savefig(path)
     plt.close(fig)
