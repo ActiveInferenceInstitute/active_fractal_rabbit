@@ -40,6 +40,9 @@ def test_real_claim_ledger_cites_promoted_artifacts() -> None:
     )
 
     assert {
+        "output/runs/default/policy_trace.csv",
+        "output/runs/default/pymdp_trace.csv",
+        "output/runs/default/ground_truth.csv",
         "output/runs/latent_regime_hmm.json",
         "output/runs/neural_baseline.json",
         "output/runs/learned_stay_rate.json",
