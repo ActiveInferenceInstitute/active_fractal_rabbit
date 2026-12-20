@@ -95,8 +95,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
     anticipatory = _read_json(
         root / "output" / "runs" / "anticipatory_analysis.json", {}
     )
-    anticipatory_gap = anticipatory.get("gap_filling", {})
-    anticipatory_blind = anticipatory.get("location_blind_limit", {})
     partial_obs = _read_json(
         root / "output" / "runs" / "partial_observability_analysis.json", {}
     )
@@ -500,23 +498,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         "DEEP_LATENT_BRIER_SKILL_VS_PERSISTENCE": _fmt(
             deep_latent_metrics.get("reference_brier_skill_vs_persistence", 0.0)
         ),
-        "GAP_FILL_N_STEPS": str(anticipatory.get("n_gap_steps", 0)),
-        "GAP_FILL_PERSISTENCE_BRIER": _fmt(
-            anticipatory_gap.get("persistence_brier", 0.0)
-        ),
-        "GAP_FILL_FLAT_SKILL": _fmt(
-            anticipatory_gap.get("flat_skill_vs_persistence", 0.0)
-        ),
-        "GAP_FILL_SCRP_SKILL": _fmt(
-            anticipatory_gap.get("scrp_skill_vs_persistence", 0.0)
-        ),
-        "GAP_FILL_SPEED_EDGE": _fmt(anticipatory_gap.get("speed_clamp_edge", 0.0)),
-        "BLIND_LIMIT_FLAT_SKILL": _fmt(
-            anticipatory_blind.get("flat_skill_vs_persistence", 0.0)
-        ),
-        "BLIND_LIMIT_SCRP_SKILL": _fmt(
-            anticipatory_blind.get("scrp_skill_vs_persistence", 0.0)
-        ),
         "PARTIAL_OBS_N_CELLS": _fmt(partial_obs.get("n_cells", 0)),
         "PARTIAL_OBS_CLEAN_ADVANTAGE": _fmt(
             partial_obs.get("clean_advantage_nats", 0.0)
@@ -862,9 +843,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
             and "fraction_random_beaten" in efe_lane["budgets"][0]
             else "unavailable"
         ),
-        "ANOMALY_VFE_AUC_RARE": _fmt(anomaly.get("vfe_auc_rare", 0.0)),
-        "ANOMALY_VFE_AUC_RANDOM": _fmt(anomaly.get("vfe_auc_random", 0.0)),
-        "ANOMALY_NOVELTY_AUC": _fmt(anomaly.get("novelty_auc", 0.0)),
         "STRUCTURE_DEEP_LATENT_TV": _fmt(structure_ext.get("tv_deep_latent", 0.0)),
         "STRUCTURE_DYNAMICS_ONLY_TV": _fmt(structure_ext.get("tv_dynamics_only", 0.0)),
         "STRUCTURE_PREFERRED_JACCARD": _fmt(
@@ -880,10 +858,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         ),
         "STRUCTURE_CROSS_DYNAMICS_ONLY_TV_MEAN": _fmt(
             structure_cross.get("tv_dynamics_only", {}).get("mean", 0.0)
-        ),
-        "MISSION_EFE_RESOLVED": _fmt(mission.get("resolved", {}).get("efe", 0.0)),
-        "MISSION_PRAGMATIC_RESOLVED": _fmt(
-            mission.get("resolved", {}).get("pragmatic", 0.0)
         ),
         "FRONTIER_ALL_MASS": _fmt(
             frontier_rows.get("all", {}).get("mean_mass_on_true_cell", 0.0)
@@ -1157,12 +1131,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         ),
         "FACTORIAL_PYMDP_PARTICLE_LOSS": _fmt_nullable(
             factorial_metrics.get("particle_state_space_mean_predictive_loss")
-        ),
-        "FACTORIAL_PYMDP_MATCHED_PRIOR_DELTA": _fmt_nullable(
-            factorial_metrics.get("factorial_pymdp_matched_prior_max_abs_delta")
-        ),
-        "FACTORIAL_PYMDP_MEAN_FIELD_EXACT_GAP": _fmt_nullable(
-            factorial_metrics.get("factorial_pymdp_mean_field_exact_gap")
         ),
         "FACTORIAL_PYMDP_TABLE": _factorial_table(
             factorial_pymdp.get("model_rows", [])
@@ -1512,9 +1480,12 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
     variables.update(
         study_result_tokens(
             {
+                "anticipatory_analysis": anticipatory,
+                "mission_collection_analysis": mission,
                 "model_comparison_leaderboard": model_comparison,
                 "structure_recovery_analysis": structure,
                 "forward_gates_summary": forward_gates,
+                "anomaly_analysis": anomaly,
                 "hardened_anomaly_analysis": hardened_anomaly,
                 "factorial_pymdp_analysis_fixture": factorial_pymdp,
                 "privacy_utility_frontier_repeats": privacy_utility_repeats,
@@ -2057,7 +2028,8 @@ def _sparsity_table(levels: list[dict[str, object]]) -> str:
             "| {rpt} | {full} | {mass} | {top1} | {entropy} | {vfe} |".format(
                 rpt=_fmt(float(level["mean_reports_per_traveller"])),
                 full=_fmt(float(level["full_mean_mass_on_true_cell"])),
-                mass=_fmt(float(level["latent_mean_mass_on_true_cell"])),
+                # Adjacent densities can differ only in the fourth decimal.
+                mass=f"{float(level['latent_mean_mass_on_true_cell']):.4f}",
                 top1=_fmt(float(level["latent_top1_accuracy"])),
                 entropy=_fmt(float(level["latent_mean_posterior_entropy"])),
                 vfe=_fmt(float(level["pymdp_latent_mean_vfe"])),

@@ -201,14 +201,24 @@ def _efe_decomposition(
 def _anomaly_detection(
     summary: dict[str, object], path: Path, palette: dict[str, str]
 ) -> None:
-    """Surprise-based routine-break detection AUC across anomaly strengths vs novelty."""
+    """Compare predictive surprise and rare-stream novelty on labelled reports."""
 
-    fig, ax = plt.subplots(figsize=(7.8, 4.8), constrained_layout=True)
-    labels = ["VFE\n(rare break)", "VFE\n(random break)", "novelty\n(rare break)"]
+    fig, ax = plt.subplots(figsize=(9.4, 5.3), constrained_layout=True)
+    if not summary:
+        ax.set_axis_off()
+        ax.text(0.5, 0.5, "Routine-break results unavailable", ha="center")
+        fig.savefig(path)
+        plt.close(fig)
+        return
+    labels = [
+        "Surprise\nRare cell",
+        "Surprise\nRandom cell",
+        "Novelty\nRare cell",
+    ]
     values = [
-        float(summary.get("vfe_auc_rare", 0.0)),
-        float(summary.get("vfe_auc_random", 0.0)),
-        float(summary.get("novelty_auc", 0.0)),
+        float(summary["vfe_auc_rare"]),
+        float(summary["vfe_auc_random"]),
+        float(summary["novelty_auc"]),
     ]
     colors = [palette["purple"], palette["blue"], palette["gray"]]
     ax.bar(range(3), values, color=colors)
@@ -216,7 +226,7 @@ def _anomaly_detection(
         ax.text(
             i,
             v + 0.02,
-            f"{v:.2f}",
+            f"{v:.3f}",
             ha="center",
             va="bottom",
             fontsize=SMALL_LABEL_FONT_SIZE,
@@ -226,20 +236,24 @@ def _anomaly_detection(
     )
     ax.set_xticks(range(3))
     ax.set_xticklabels(labels, fontsize=TICK_FONT_SIZE)
-    ax.set_ylim(0.0, 1.32)
-    ax.set_ylabel("detection AUC")
-    ax.set_title("Routine-break scores on synthetic reports")
-    ax.annotate(
-        f"n_scored={int(summary.get('n_scored', 0))}, "
-        f"injected anomalies={int(summary.get('n_anomalies', 0))}",
-        xy=(0.03, 0.99),
-        xycoords="axes fraction",
-        ha="left",
-        va="top",
-        fontsize=SMALL_LABEL_FONT_SIZE,
-        color="#333333",
+    ax.set_ylim(0.0, 1.15)
+    ax.set_ylabel("ROC AUC")
+    fig.suptitle(
+        f"Routine breaks on {summary.get('source_label', 'synthetic reports')}"
+        f"   ·   {int(summary['n_scored']):,} scored"
     )
-    ax.legend(loc="lower right", fontsize=LEGEND_FONT_SIZE)
+    support = summary.get("replacement_support")
+    if support:
+        counts = [
+            f"{label} {support[key]['n_unvisited']}/{support[key]['n_labelled']}"
+            for key, label in (("rare", "Rare"), ("random", "Random"))
+        ]
+        ax.set_title(
+            "Targets absent from clean reports    " + "   ·   ".join(counts),
+            loc="left",
+            fontsize=SMALL_LABEL_FONT_SIZE,
+        )
+    ax.legend(loc="upper right", fontsize=LEGEND_FONT_SIZE)
     fig.savefig(path)
     plt.close(fig)
 
@@ -250,7 +264,15 @@ def _recoverability_frontier(
     """What each modality subset recovers: point recovery + occupancy structure."""
 
     rows = summary.get("frontier") or []
-    names = [str(r["modalities"]) for r in rows]
+    labels = {
+        "all": "All channels",
+        "no_location": "No location",
+        "metadata_time_burst": "Time + burst",
+        "speed_only": "Speed",
+        "time_only": "Time",
+        "burst_only": "Burst",
+    }
+    names = [labels.get(r["modalities"], r["modalities"]) for r in rows]
     mass = [float(r["mean_mass_on_true_cell"]) for r in rows]
     occ_tv = [float(r["occupancy_tv"]) for r in rows]
     fig, axes = plt.subplots(1, 2, figsize=(13.8, 5.0), constrained_layout=True)
@@ -259,15 +281,24 @@ def _recoverability_frontier(
     axes[0].set_xticks(pos)
     axes[0].set_xticklabels(names, rotation=30, ha="right", fontsize=TICK_FONT_SIZE)
     axes[0].set_ylabel("mean mass on true cell")
-    axes[0].set_title("Point recovery per modality set")
+    axes[0].set_title("Point recovery (higher is better)")
     axes[1].bar(pos, occ_tv, color=palette["orange"])
     axes[1].set_xticks(pos)
     axes[1].set_xticklabels(names, rotation=30, ha="right", fontsize=TICK_FONT_SIZE)
-    axes[1].set_ylabel("occupancy TV (lower better)")
-    axes[1].set_title("Structure recovery per modality set")
-    fig.suptitle(
-        "Recoverability / minimization frontier (synthetic; oversight-positive)"
-    )
+    axes[1].set_ylabel("Total variation distance")
+    axes[1].set_title("Occupancy error (lower is better)")
+    for axis, values in zip(axes, (mass, occ_tv), strict=True):
+        if values:
+            axis.set_ylim(0, max(max(values), 0.01) * 1.18)
+            axis.bar_label(
+                axis.containers[0],
+                fmt="%.3f",
+                padding=3,
+                fontsize=SMALL_LABEL_FONT_SIZE,
+            )
+    source = str(summary.get("source", ""))
+    lane = "fixture" if source.startswith("fixture:") else "supplied reports"
+    fig.suptitle(f"Synthetic recovery by observation channel   ·   {lane}")
     fig.savefig(path)
     plt.close(fig)
 

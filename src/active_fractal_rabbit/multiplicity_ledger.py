@@ -1,36 +1,18 @@
-"""Multiplicity ledger — family-wise and false-discovery correction across the benchmark.
+"""Multiplicity decisions for the synthetic regime search and cross-generator program.
 
-The benchmark runs many directional "does active inference beat the strongest fair
-baseline here?" comparisons — one per synthetic regime in the AIF regime search and one per
-lane in the cross-generator SOTA program. Each is individually scored at an uncorrected
-threshold (a traveller-clustered bootstrap CI that clears zero). With that many comparisons,
-a single clearance is exactly the situation multiplicity correction exists to interrogate:
-how many clearances would survive once the size of the comparison family is priced in?
+Canonical comparisons, repeated diagnostic regimes and diagnostic cells form
+one family. Within-trajectory phase breakdowns and smoothing sweeps are separate
+analyses. Each regime contributes its largest one-sided clustered-bootstrap p
+across realizations. Each lane contributes its own paired comparison.
 
-This module answers that question without introducing a new researcher degree of freedom.
-The comparison family is enumerated by a DETERMINISTIC RULE from the live artifacts — every
-record that already reports a one-sided clustered-bootstrap p-value for an AIF-vs-fair
-directional comparison — never hand-picked. Selecting the family by hand would itself be the
-kind of confound this project has repeatedly had to retract; the enumeration rule removes
-that freedom. Two corrections are reported:
+We count raw p below alpha and adjusted p at or below the respective cutoffs
+before rounding. The benchmark also requires each source's individual gate for
+a corrected decision. Holm is primary and accommodates dependence among valid
+tests. Benjamini–Hochberg is secondary because independence or suitable positive
+dependence has not been established.
 
-* **Holm–Bonferroni** (step-down) is the PRIMARY control. It bounds the family-wise error
-  rate under arbitrary dependence between the comparisons, which is the honest assumption
-  here: the regimes and lanes share generators, candidate code, and the AIF fit, so positive
-  dependence cannot be assumed.
-* **Benjamini–Hochberg** (step-up) is reported as a SECONDARY, more powerful control of the
-  false-discovery rate. BH is valid under independence or positive regression dependence
-  (PRDS); that assumption is stated explicitly and not claimed to hold.
-
-The one fair-by-construction positive — the partial-observability soft-marginalization
-advantage — is established by a DIFFERENT and stricter criterion (unanimous sign-stability
-across independent generator draws), so it is reported separately rather than folded into the
-bootstrap family. A replication criterion that requires every one of ``D`` independent draws
-to agree is multiplicity-robust by construction; its sign-test bound ``0.5 ** D`` is compared
-against the Bonferroni per-comparison threshold for the whole family.
-
-Nothing here is a real-mobility claim, a state-of-the-art claim, or an oracle-beating claim;
-it is a multiplicity audit of synthetic software measurements on the pinned generator.
+The separate soft-versus-hard replication check compares a one-sided sign
+bound for unanimity to the Bonferroni cutoff for a family of this size.
 """
 
 from __future__ import annotations
@@ -174,7 +156,7 @@ def _artifact_sha256(path: Path) -> str:
 
 
 def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
-    """Deterministically enumerate every AIF-vs-fair comparison that reports a bootstrap p.
+    """Enumerate the prespecified regime and lane comparisons with a bootstrap p.
 
     Canonical p-bearing comparisons and every declared diagnostic cell/regime enter
     one family, including losers and negative controls. Artifacts without any
@@ -443,7 +425,7 @@ def diagnostic_family_evidence(runs_dir: str | Path, ledger: dict) -> dict:
 def _partial_observability_entry(
     runs_dir: Path, *, family_size: int, alpha: float
 ) -> dict:
-    """The fair-by-construction positive, evaluated under its own replication criterion."""
+    """Evaluate the separate soft-versus-hard replication criterion."""
 
     path = runs_dir / "partial_observability_analysis.json"
     data = read_comparison_artifact(path)
@@ -456,8 +438,6 @@ def _partial_observability_entry(
     # Sign-test bound for unanimous direction across D independent draws under H0 (each draw
     # 50/50): 0.5 ** D. This is conservative — it ignores the within-draw resampling evidence.
     sign_test_bound = 0.5**n_draws if n_draws > 0 else 1.0
-    # The Bonferroni per-comparison threshold for a family this size. If the replication bound
-    # clears it, the positive survives even the most conservative family-wide control.
     bonferroni_threshold = alpha / family_size if family_size > 0 else alpha
     # How many unanimous draws the sign-test alone would need to clear that threshold —
     # an actionable, derived target, not a claim that the result currently requires it.
@@ -480,17 +460,15 @@ def _partial_observability_entry(
         ),
         "min_draws_for_family_bonferroni": min_draws,
         "validity_note": (
-            "This positive is fair BY CONSTRUCTION — soft marginalization is mathematically at "
-            "least as good as a hard point estimate under a known noisy emission, with a strictly "
-            "positive advantage as the channel degrades — so its validity is a mechanism-level "
-            "property, not a frequentist sign test. The sign-test bound is a conservative cross-"
-            "check; clearing the family-wide Bonferroni threshold would take "
-            f"{min_draws if min_draws is not None else 'NA'} unanimous draws."
+            "The posterior predictive distribution minimizes expected log loss under "
+            "the fitted model. Strict improvement requires distinct predictions. "
+            "The sign bound assumes independent, equally likely signs and applies "
+            "to unanimity in the prespecified direction."
         ),
         "boundary": (
-            "Established by replication across independent synthetic draws under a known "
-            "emission; multiplicity-robust by construction, but not an oracle-beating, "
-            "state-of-the-art, or real-mobility claim."
+            "Separate replication check under a known synthetic emission. "
+            "The Bonferroni reference threshold uses the bootstrap family size. "
+            "It does not establish superiority over other belief filters."
         ),
     }
 
@@ -540,6 +518,10 @@ def build_multiplicity_ledger(
                 "mean_advantage_nats": round(comp.mean_advantage_nats, 6),
                 "clustered_ci_low": round(comp.clustered_ci_low, 6),
                 "uncorrected_p": round(comp.one_sided_p, 6),
+                # Threshold-only decisions use the same precision as the gate.
+                "raw_below_alpha": bool(comp.one_sided_p < alpha),
+                "holm_meets_threshold": bool(holm_p <= alpha),
+                "bh_meets_threshold": bool(bh_p <= fdr_q),
                 "individually_clears": comp.individually_clears,
                 # Single source of truth for "clears before correction": the pipeline's own
                 # CI-based gate verdict (comp.individually_clears), NOT an independently
@@ -595,6 +577,17 @@ def build_multiplicity_ledger(
 
     family_size = len(comparisons)
     groups = comparison_group_counts(rows)
+    n_primary = sum(
+        groups.get(name, {}).get("comparisons", 0)
+        for name in ("aif_regime", "sota_lane")
+    )
+    n_diagnostic = sum(
+        groups.get(name, {}).get("comparisons", 0)
+        for name in ("aif_regime_diagnostic", "sota_diagnostic")
+    )
+    n_raw = sum(row["raw_below_alpha"] for row in rows)
+    n_holm = sum(row["holm_meets_threshold"] for row in rows)
+    n_bh = sum(row["bh_meets_threshold"] for row in rows)
     n_individually_clearing = sum(1 for r in rows if r["individually_clears"])
     n_uncorrected_significant = sum(1 for r in rows if r["uncorrected_significant"])
     n_holm_survivors = sum(1 for r in rows if r["holm_survives"])
@@ -602,9 +595,7 @@ def build_multiplicity_ledger(
     holm_survivor_ids = [r["comparison_id"] for r in rows if r["holm_survives"]]
     bh_survivor_ids = [r["comparison_id"] for r in rows if r["bh_survives"]]
 
-    # Keypath-addressable headline summary for manuscript tokens. The "clearer" is a comparison
-    # that clears the UNCORRECTED threshold; its Holm-adjusted p is the punchline (does the lone
-    # apparent win survive multiplicity?). max over clearers is the most conservative.
+    # These maxima summarize all individual clearances, regardless of family.
     clearer_rows = [r for r in rows if r["uncorrected_significant"]]
     headline = {
         "n_uncorrected_clearers": len(clearer_rows),
@@ -615,9 +606,6 @@ def build_multiplicity_ledger(
             else None
         ),
         "clearer_ids": [r["comparison_id"] for r in clearer_rows],
-        # effect sizes travel with verdicts: the magnitude of the lone apparent
-        # win (and the family's range) is part of the honest story, derived
-        # here so prose never hand-transcribes it.
         "max_clearer_mean_advantage_nats": (
             round(max(r["mean_advantage_nats"] for r in clearer_rows), 6)
             if clearer_rows
@@ -659,32 +647,26 @@ def build_multiplicity_ledger(
         runs, family_size=family_size, alpha=alpha
     )
 
-    # Honest, derived verdict — never hand-transcribed. Describes only what the corrections show.
-    if n_holm_survivors == 0:
-        bootstrap_clause = (
-            f"none of the {family_size} clustered-bootstrap directional comparisons survive "
-            f"Holm correction at alpha={alpha}"
+    draws = partial_obs["n_independent_draws"]
+    if not draws:
+        replication = "No independent draws were available for the separate sign check."
+    elif not partial_obs["sign_stable_under_noise"]:
+        replication = (
+            f"The separate sign check did not find unanimity across {draws} draws."
         )
     else:
-        bootstrap_clause = (
-            f"{n_holm_survivors} of {family_size} clustered-bootstrap directional comparisons "
-            f"survive Holm correction at alpha={alpha} ({', '.join(holm_survivor_ids)})"
+        decision = "meets" if partial_obs["survives_family_bonferroni"] else "exceeds"
+        replication = (
+            f"The separate sign check found unanimity across {draws} draws. "
+            f"The one-sided probability bound {decision} the Bonferroni reference cutoff."
         )
-    partial_clause = (
-        "the partial-observability positive is established by unanimous sign-stability across "
-        f"{partial_obs['n_independent_draws']} independent draws and "
-        + (
-            "survives"
-            if partial_obs["survives_family_bonferroni"]
-            else "does not clear"
-        )
-        + " the family-wide Bonferroni per-comparison threshold"
-    )
     verdict = (
-        f"Under multiplicity correction across the benchmark, {bootstrap_clause}; "
-        f"{n_individually_clearing} comparison(s) clear at the uncorrected threshold. "
-        f"Separately, {partial_clause}. All quantities are synthetic-generator software "
-        "measurements; none is an oracle-beating, state-of-the-art, or real-mobility claim."
+        f"Across {n_primary} canonical and {n_diagnostic} diagnostic comparisons, "
+        f"{n_raw} raw p-values fall below {alpha} and {n_individually_clearing} "
+        f"comparisons pass their individual gates. Of {n_holm} meeting the Holm "
+        f"threshold, {n_holm_survivors} also pass the gate. Of {n_bh} meeting "
+        f"the Benjamini–Hochberg threshold, {n_bh_survivors} also pass the gate. "
+        f"{replication} All measurements concern synthetic data."
     )
 
     return {
@@ -700,21 +682,27 @@ def build_multiplicity_ledger(
         "ci_level": 0.95,
         "ci_lower_percentile": 2.5,
         "family_definition": (
-            "deterministic enumeration of every AIF-vs-fair comparison that reports a one-sided "
-            "clustered-bootstrap p-value: canonical AIF regimes and SOTA lanes plus every "
-            "declared SOTA diagnostic cell and worst-p AIF diagnostic regime; not hand-selected"
+            "Canonical regime and cross-generator lane comparisons, declared "
+            "diagnostic cells and separately repeated diagnostic regimes. Each "
+            "regime contributes its largest one-sided p-value. Phase segments "
+            "and the model-smoothing sweep are outside this family."
         ),
         "family_size": family_size,
+        "n_primary": n_primary,
+        "n_diagnostic": n_diagnostic,
+        "n_raw_below_alpha": n_raw,
         "n_individually_clearing": n_individually_clearing,
         "n_uncorrected_significant": n_uncorrected_significant,
         "holm": {
             "control": "family-wise error rate under arbitrary dependence",
+            "n_meeting_threshold": n_holm,
             "n_survivors": n_holm_survivors,
             "survivor_ids": holm_survivor_ids,
         },
         "benjamini_hochberg": {
             "control": "false-discovery rate; valid under independence or PRDS (assumption stated, not claimed)",
             "q": fdr_q,
+            "n_meeting_threshold": n_bh,
             "n_survivors": n_bh_survivors,
             "survivor_ids": bh_survivor_ids,
         },
@@ -733,9 +721,8 @@ def build_multiplicity_ledger(
         "verdict": verdict,
         "boundary": (
             "Multiplicity audit of synthetic software measurements on the pinned generator. "
-            "Correction is over the directional AIF-vs-fair comparison family only; the "
-            "partial-observability positive uses a stricter replication criterion reported "
-            "separately. No oracle-beating, state-of-the-art, or real-mobility claim."
+            "Both adjustments use the full family. Survival also requires the "
+            "source gate. No oracle-beating, state-of-the-art, or real-mobility claim."
         ),
     }
 

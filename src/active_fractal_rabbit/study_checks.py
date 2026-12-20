@@ -82,6 +82,36 @@ def _ledger(data: dict) -> None:
             ),
         )
     p = [_number(r["uncorrected_p"], "uncorrected_p", 0, 1) for r in rows]
+    # Older portable ledgers have only the joint decisions. If any separate
+    # threshold fields are present, require and check the complete set.
+    eps = 0.5e-6 + 1e-14
+    separate = (
+        bool({"n_primary", "n_diagnostic", "n_raw_below_alpha"} & data.keys())
+        or "n_meeting_threshold" in data["holm"]
+        or "n_meeting_threshold" in data["benjamini_hochberg"]
+        or any(
+            {"raw_below_alpha", "holm_meets_threshold", "bh_meets_threshold"}
+            & row.keys()
+            for row in rows
+        )
+    )
+    if separate:
+        alpha = _number(data["alpha"], "alpha", 0, 1)
+        for row, raw in zip(rows, p, strict=True):
+            below = _flag(row, "raw_below_alpha")
+            _require(
+                max(0, raw - eps) < alpha if below else min(1, raw + eps) >= alpha,
+                f"{row['comparison_id']} inconsistent raw_below_alpha",
+            )
+        _expect(
+            data,
+            n_raw_below_alpha=sum(row["raw_below_alpha"] for row in rows),
+            n_primary=sum(row["family"] in {"aif_regime", "sota_lane"} for row in rows),
+            n_diagnostic=sum(
+                row["family"] in {"aif_regime_diagnostic", "sota_diagnostic"}
+                for row in rows
+            ),
+        )
     for label, block, threshold, adjust in (
         ("holm", "holm", "alpha", holm_adjusted_pvalues),
         ("bh", "benjamini_hochberg", "fdr_q", benjamini_hochberg_adjusted_pvalues),
@@ -90,7 +120,6 @@ def _ledger(data: dict) -> None:
         # The producer rounds both p and adjusted p to six decimal places.
         # Both procedures are monotone in every original p, so adjusting the
         # two endpoints bounds the entire rounding uncertainty of the family.
-        eps = 0.5e-6 + 1e-14
         lower = adjust([max(0.0, x - eps) for x in p])
         upper = adjust([min(1.0, x + eps) for x in p])
         survivors = []
@@ -101,6 +130,16 @@ def _ledger(data: dict) -> None:
             _require(lo <= hi, f"{row['comparison_id']} inconsistent {key}")
             won = _flag(row, f"{label}_survives")
             clear = row["individually_clears"]
+            if separate:
+                meets = _flag(row, f"{label}_meets_threshold")
+                _require(
+                    lo <= cutoff if meets else hi > cutoff,
+                    f"{row['comparison_id']} inconsistent {label}_meets_threshold",
+                )
+                _require(
+                    won == (meets and clear),
+                    f"{row['comparison_id']} inconsistent {label}_survives",
+                )
             _require(
                 (clear and lo <= cutoff) if won else (not clear or hi > cutoff),
                 f"{row['comparison_id']} inconsistent {label}_survives",
@@ -108,6 +147,13 @@ def _ledger(data: dict) -> None:
             if won:
                 survivors.append(row["comparison_id"])
         _expect(data[block], n_survivors=len(survivors), survivor_ids=survivors)
+        if separate:
+            _expect(
+                data[block],
+                n_meeting_threshold=sum(
+                    row[f"{label}_meets_threshold"] for row in rows
+                ),
+            )
         if label == "holm":
             _expect(data["headline"], any_holm_survivor=bool(survivors))
         else:
@@ -226,11 +272,17 @@ def _anticipatory(data: dict) -> None:
         "inconsistent gap and initial report counts",
     )
     _expect(gap, n_scored_steps=gaps)
-    floor = _number(gap["persistence_brier"], "persistence_brier", 0, 2)
-    for label in ("flat", "scrp"):
-        loss = _number(gap[f"{label}_brier"], f"{label}_brier", 0, 2)
-        _expect(gap, **{f"{label}_skill_vs_persistence": skill_score(loss, floor)})
     for regime in (gap, blind):
+        # Older exports only retain losses for the masked reports. If any
+        # loss is supplied, require the full triplet and recompute both skills.
+        if regime is gap or any(k.endswith("_brier") for k in regime):
+            floor = _number(regime["persistence_brier"], "persistence_brier", 0, 2)
+            for label in ("flat", "scrp"):
+                loss = _number(regime[f"{label}_brier"], f"{label}_brier", 0, 2)
+                _expect(
+                    regime,
+                    **{f"{label}_skill_vs_persistence": skill_score(loss, floor)},
+                )
         scrp = _number(
             regime["scrp_skill_vs_persistence"], "scrp_skill_vs_persistence", high=1
         )
