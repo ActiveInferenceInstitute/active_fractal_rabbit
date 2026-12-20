@@ -66,6 +66,72 @@ The core tests cover:
 The tests prove the scaffold and interface boundaries. They do not prove that a
 latent state recovered from synthetic waypoints is a real-world behavioral state.
 
+## When factor marginals change a one-step action ranking
+
+The [synthetic speed regression](../../tests/test_factorial_projection.py)
+uses 16 fixture rows and 12 within-trajectory transitions. It scores one
+future speed reading under all eight controls. This diagnostic uses its own
+preference over the four speed classes. The six-modality agent, its defaults
+and the optional external simulator are outside the claim.
+
+To replay this example from the repository root, use the checked-in
+`data/fixtures/fractalrabbit_sample.csv` with `configs/default.yaml`.
+
+```sh
+uv run --frozen --extra dev pytest tests/test_factorial_projection.py -q
+```
+
+This focused test enumerates all 144 previous states and checks the optimized
+tensor contraction for each control. It also verifies that persistence tracks
+movement when both parent axes have length three. Transposing those axes
+preserves the shape and column sums while changing the conditional law.
+See the [run guide](../RUN_GUIDE.md) for project-level validation.
+
+The previous movement mode is a shared parent of the next cell and movement.
+Given a product prior, first average over the previous cell and proxy. Write
+the resulting conditional cell and movement distributions as columns of
+$C$ and $M$, indexed by previous movement with prior $w$. The exact next
+movement-cell pair is $P=M\,\mathrm{diag}(w) C^\top$. Multiplying marginals
+gives $Q=(Mw)(Cw)^\top$. The single-factor forecasts agree. The 48 entries of
+$P$ retain the dependence needed to predict speed, and the new proxy sums out.
+
+Let $A$ denote the speed likelihood, $h$ its column entropies, $Y=AP$ and
+$Z=AQ$, with the pair axes flattened in movement-cell order. The preference
+is $\mathrm{softmax}(0,0,d,0)$ using zero-based indexing. For either pair law
+$R$, the expected free energy is risk plus ambiguity, in nats. Up to the
+common log normalizer it equals
+$G_d(R)=\langle h-d A_2,R\rangle + \langle AR,\log(AR)\rangle$.
+
+For a direct check, set $L=\langle h-d A_2,P-Q\rangle$. The change
+$G_d(P)-G_d(Q)$ lies between $L+\langle Y-Z,\log Z\rangle$ and
+$L+\langle Y-Z,\log Y\rangle$. Subtraction gives the two nonnegative
+remainders $D_{KL}(Y\Vert Z)$ and $D_{KL}(Z\Vert Y)$ respectively. Fixture
+smoothing ensures positivity. If an action's upper cost beats every competing
+lower cost, the ordering follows. Overlapping bounds are inconclusive.
+
+At $d=0.7$ the joint forecast favors persistence by about 0.00628 nats.
+The product favors movement reset by about 0.00422 nats. Both continue the
+empirical cell transition and both proxy controls tie. If $g_i$ is cost at
+zero shift and $p_i$ the predicted probability of class 2 for movement choice
+$i$, the tie occurs at $(g_1-g_0)/(p_1-p_0)$ for distinct probabilities.
+The product crosses at about 0.54935 and the joint forecast at about 0.88128.
+Thus the two rankings differ strictly between the ties. All pairwise cost
+differences are affine in the shared logit after cancellation of its normalizer.
+Checking the endpoints rules out a better alternate cell control throughout.
+This example isolates a projection effect under a particular preference.
+
+The regression also varies all speed logits together. Let $b>0$ be a rival's
+cost above the winner at the starting preference, and let $p$ and $q$ be
+their respective speed distributions. A common logit increment $v$ changes
+the gap to $b-(p-q)^\top v$. For increments with $\max v-\min v\le s$,
+the smallest gap is $b-s\,\mathrm{TV}(p,q)$, attained by raising just the
+classes where $p_i>q_i$. Equal distributions leave the gap unchanged.
+The smallest ratio $b/\mathrm{TV}(p,q)$ across distinct distributions and
+both forecasts gives the first possible tie for the winning combination
+of cell and movement controls. The test checks every corner of the logit
+box and shows that the product forecast can switch to persistence while
+the joint choice stays fixed.
+
 ## Objective and Calibration Gates Bound Program Extensions
 
 This section records the objective-decomposition and calibration gates; the

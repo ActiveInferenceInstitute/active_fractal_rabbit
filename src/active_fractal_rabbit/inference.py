@@ -27,8 +27,9 @@ def run_latent_inference(
     policy_predictive_entropy = np.zeros_like(policy_posterior)
     policy_preference_divergence = np.zeros_like(policy_posterior)
 
-    prior = model.D.copy()
     for idx, observation in enumerate(evidence):
+        if idx == 0 or sequence.is_first_observation[idx]:
+            prior = model.D
         likelihood = _likelihood(model, observation)
         predictive_probability = max(float(likelihood @ prior), 1e-12)
         posterior = _normalize(likelihood * prior)
@@ -99,8 +100,9 @@ def run_fixed_transition_baseline(
     )
     transition = model.B[:, :, control_idx]
 
-    prior = model.D.copy()
     for idx, observation in enumerate(evidence):
+        if idx == 0 or sequence.is_first_observation[idx]:
+            prior = model.D
         likelihood = _likelihood(model, observation)
         predictive_probability = max(float(likelihood @ prior), 1e-12)
         posterior = _normalize(likelihood * prior)

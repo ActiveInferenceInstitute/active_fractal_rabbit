@@ -326,7 +326,7 @@ def _find_project_root(config_path: Path) -> Path:
     configs without a project marker fall back to the historical ``parents[1]``.
 
     A bare ``pyproject.toml`` check is not enough. When a config lives in a
-    temporary directory inside an enclosing repository (a vault checkout whose
+    temporary directory inside an enclosing repository (a checkout whose
     ``TMPDIR`` points inside it, for example), the walk would otherwise anchor
     relative paths to that outer repository's root and read or write files in
     the wrong tree. The marker therefore requires the sibling

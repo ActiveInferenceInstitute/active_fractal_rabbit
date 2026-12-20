@@ -233,6 +233,21 @@ def _ensure_aif_regime_artifacts(root: Path) -> None:
     )
 
 
+def test_external_status_describes_retained_metrics_only(repo_sandbox):
+    metrics = repo_sandbox / "output/runs/fractalrabbit_external/metrics.json"
+    assert (
+        compute_variables(repo_sandbox)["EXTERNAL_RUN_STATUS"]
+        == "no retained external metrics available"
+    )
+
+    metrics.parent.mkdir(parents=True)
+    metrics.write_text(json.dumps({"n_observations": 1}), encoding="utf-8")
+    assert (
+        compute_variables(repo_sandbox)["EXTERNAL_RUN_STATUS"]
+        == "retained external metrics present"
+    )
+
+
 @pytest.mark.slow
 def test_figures_and_manuscript_variables_are_generated(repo_sandbox) -> None:
     # repo_sandbox chdirs into an isolated root: every relative-path writer
@@ -658,10 +673,7 @@ def test_figures_and_manuscript_variables_are_generated(repo_sandbox) -> None:
     assert variables["MODEL_ENGINE"] == "both"
     assert float(variables["PYMDP_MEAN_PREDICTIVE_LOSS"]) > 0
     assert "e-" in variables["PYMDP_EXACT_INFERENCE_DELTA"]
-    assert variables["EXTERNAL_RUN_STATUS"] in {
-        "completed on this host with the pinned upstream build",
-        "not yet executed on this host",
-    }
+    assert variables["EXTERNAL_RUN_STATUS"] == "no retained external metrics available"
     assert float(variables["RECOVERY_REFERENCE_TOP1"]) >= 0.95
     assert float(variables["PYMDP_MEAN_VFE"]) > 0
     assert float(variables["PYMDP_MEDIAN_STEP_MS"]) > 0

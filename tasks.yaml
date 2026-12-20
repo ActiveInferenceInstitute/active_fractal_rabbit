@@ -879,9 +879,7 @@ tasks:
     pinned inferactively-pymdp==1.0.5 in pyproject.toml, locked 1.0.5 in
     uv.lock, and refreshed the manuscript-variable provenance fixtures. The
     ./run.sh gnn arm is the documented gate and its success evidence is the
-    source-bound local run recorded in docs/_generated/gate-timings.md; the
-    live ruleset still requires the hosted context instead, which afr-45
-    tracks separately.
+    source-bound local run. Task afr-45 tracks branch enforcement separately.
 - id: afr-45
   title: Required GNN status context does not match the live ruleset
   status: blocked
@@ -894,15 +892,10 @@ tasks:
   - governance
   - gnn
   notes: >-
-    README.md ("Required local GNN check") and .github/GNN.md ("Hosted job")
-    both state the required main status is the commit status
-    "gnn conformance (local)" and that the hosted "gnn conformance (pinned)"
-    job is an optional signal. The active ruleset require-pr-check (id
-    26570052) instead requires the status context "gnn conformance (pinned)",
-    a hosted Actions job: run 43280673571 for merge commit 3803a29 concluded
-    failure with no jobs created, and commits/main/status reports zero
-    statuses. The enforced check cannot turn green while Actions is
-    billing-locked, and the documented one is not enforced. Blocked on
-    Institute GitHub organization administration, which alone can edit the
-    ruleset; PR authors cannot. See
+    Contributors run the pinned GNN checks and retain the local receipt
+    and JUnit report. A maintainer publishes "gnn conformance (local)"
+    through GitHub CLI on the tested commit. The separate hosted job
+    "gnn conformance (pinned)" is optional. The effective main rules
+    observed on 2026-12-19 did not require either status. Enforcing a
+    context remains an Institute administration decision. See
     docs/todo/required-gnn-status-context-alignment.md.

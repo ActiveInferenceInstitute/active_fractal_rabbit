@@ -398,3 +398,64 @@ def test_upstream_parser_structure_matches_in_repo_declarations(
                     f"parser) and the {source_label} declaration: "
                     f"GNN={value!r} {source_label}={getattr(declared, field)!r}"
                 )
+
+        axes = {
+            entry["name"]: tuple(entry["dimensions"]) for entry in parsed["variables"]
+        }
+        spec = expected[name]
+        for i, factor in enumerate(spec.factor_names):
+            assert axes[f"B_{factor}"] == (
+                spec.factor_sizes[i],
+                *(spec.factor_sizes[j] for j in spec.b_dependencies[i]),
+                spec.control_sizes[i],
+            )
+
+
+@pytest.mark.parametrize(
+    "dimensions",
+    ["16,16,2", "16,3,16,2", "16,16,3,3,2", "16,16,3,1"],
+)
+def test_transition_axes_follow_ordered_parent_edges(
+    tmp_path: Path, dimensions: str
+) -> None:
+    broken = _break_spec(
+        "factorial_latent_mode",
+        tmp_path,
+        lambda source: re.sub(
+            r"^B_cell\[[\d,]+,type=float\]",
+            f"B_cell[{dimensions},type=float]",
+            source,
+            flags=re.MULTILINE,
+        ),
+    )
+    with pytest.raises(GNNSpecError, match="transition B_cell"):
+        parse_spec_file(broken)
+
+
+@pytest.mark.parametrize(
+    ("edge", "replacement"),
+    [
+        ("u_cell>B_cell", ""),
+        ("B_cell>s_cell", ""),
+        ("u_cell>B_cell", "u_movement_mode>B_cell"),
+        ("B_movement_mode>s_movement_mode", "B_movement_mode>s_cognitive_proxy_mode"),
+        ("u_cell>B_cell", "u_cell>B_cell\nu_cell>B_cell"),
+        ("B_cell>s_cell", "B_cell>s_cell\nB_cell>s_cell"),
+        ("s_cell>B_cell", "s_cell>B_cell\ns_cell>B_cell"),
+        ("s_cell>B_cell", "s_cell>B_cell\ns_unknown>B_cell"),
+        ("s_cell>B_cell", "s_cell>B_cell\ns_cell>B_unknown"),
+        ("u_cell>B_cell", "u_cell-B_cell"),
+        ("B_cell>s_cell", "B_cell-s_cell"),
+        ("s_cell>B_cell", "s_cell-B_cell"),
+    ],
+)
+def test_transition_edges_must_bind_directed_parents_control_and_target(
+    tmp_path: Path, edge: str, replacement: str
+) -> None:
+    broken = _break_spec(
+        "factorial_latent_mode",
+        tmp_path,
+        lambda source: source.replace(edge, replacement, 1),
+    )
+    with pytest.raises(GNNSpecError, match="transition edge"):
+        parse_spec_file(broken)

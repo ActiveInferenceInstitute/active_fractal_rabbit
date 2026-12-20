@@ -13,8 +13,8 @@ for `ActiveInferenceInstitute/active_fractal_rabbit`; `config.yaml` is its singl
 - `ecosystem.relations[].repo` must be `owner/repo`; use the relation vocabulary in
   the schema (`references`, `referenced-by`, `derived-from`, `feeds`, `documents`,
   `mirrors`, `depends-on`).
-- Keep the sidecar standalone: it must validate and make sense without the parent
-  vault or monorepo.
+- Keep the sidecar standalone: it must validate and make sense in an independent
+  checkout.
 - Do not put credentials, private URLs, personal data, or unverified claims in the
   sidecar. Private repositories must not copy sidecar content into a public repo.
 - Task commands execute repository-declared commands. Run them only for trusted

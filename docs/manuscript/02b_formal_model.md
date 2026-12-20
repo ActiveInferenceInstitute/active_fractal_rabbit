@@ -28,7 +28,7 @@ C^{(m)}_o = \log P_\mathrm{pref}(o^{(m)}=o),
 D_s = P(s_0=s).
 $$ {#eq:preferences-prior}
 
-The default modality set (location, time-of-day, speed, reporting-burst), the control set, and the emitted tensor shapes are pinned in [@sec:methodology-default-config]; in the default configuration the preferences are uniform, a fact whose consequences for the policy score are made explicit below. The temporal prior used at observation $i$ is propagated explicitly:
+The default modality set (location, time-of-day, speed, reporting-burst), the control set, and the emitted tensor shapes are pinned in [@sec:methodology-default-config]; in the default configuration the preferences are uniform, a fact whose consequences for the policy score are made explicit below. Each traveller starts from the fitted prior $D$. The index $i$ restarts at zero for each trajectory, so the preceding traveller's last posterior cannot affect the next trajectory through a transition.
 
 $$
 D_0(s)=D_s,
