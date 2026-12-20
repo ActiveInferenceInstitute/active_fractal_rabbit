@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Active FractalRabbit · Research explorer</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header><div class="wrap flex">
+  <div class="brand"><svg viewBox="0 0 52 44" width="45" height="40" aria-hidden="true">
+    <path fill="currentColor" d="M1 31 9 17 22 15 32 22 30 13 21 1 32 5 38 13 39 1 45 0 43 14 51 22 41 26 37 34 44 40 32 40 25 32 17 37 24 40 5 40Z"/>
+    <path fill="var(--paper)" d="M9 32 14 22 23 23 15 25Z"/><circle fill="var(--paper)" cx="43" cy="19" r="1.6"/>
+  </svg> Active FractalRabbit</div>
+  <div class="tag">Synthetic data &nbsp; / &nbsp; Offline edition</div>
+</div></header>
+<main class="wrap">
+  <nav aria-label="Experiments">
+    <button data-view="replay" aria-pressed="true"><span>01</span> Belief replay</button>
+    <button data-view="forecast" aria-pressed="false"><span>02</span> Forecast disagreement</button>
+    <button data-view="trial" aria-pressed="false"><span>03</span> Model comparison</button>
+  </nav>
+  <noscript>Enable JavaScript for interactive plots or read replay.csv and comparison.csv in the bundle.</noscript>
+  <section id="replay">
+    <h1>Where does the filter think it is?</h1>
+    <p>Follow a synthetic traveller. Hide the cell from the filter and see what timing, speed and reporting bursts reveal.</p>
+    <div class="controls">
+      <label>Traveller <select id="person"></select></label>
+      <label>Location <select id="channel"><option value="withheld">Withheld</option><option value="visible">Visible</option></select></label>
+      <div class="scrub">
+        <label for="position">Report <output id="counter"></output></label>
+        <button id="prev" aria-label="Previous report">−</button>
+        <input type="range" id="position" min="1" max="480" value="153">
+        <button id="next" aria-label="Next report">+</button>
+      </div>
+    </div>
+    <div class="cards">
+      <article><h2>Reported positions</h2><p id="coords"></p><div class="map" id="track"></div>
+        <p class="caption"><b class="rust">●</b> Current report &nbsp; · &nbsp; Up to 72 reports, linked in order</p>
+      </article>
+      <article><h2>Cell probabilities</h2><p id="cells"></p><div class="map" id="prob"></div>
+        <p class="caption"><b class="rust">□</b> True cell &nbsp; · &nbsp; Darker cells have more mass</p>
+      </article>
+      <article class="aside" aria-live="polite">
+        <div class="tag">Mass on the true cell</div>
+        <div class="big" id="mass"></div>
+        <p id="ranking"></p>
+        <dl id="stats"></dl>
+        <h2>Posterior entropy</h2>
+        <div id="trace"></div>
+        <p id="trace-note" class="caption"></p>
+      </article>
+    </div>
+    <details><summary>What does this replay measure?</summary>
+      <p id="replay-source"></p>
+      <p>The filter fits all rows in this fixture. The direct cell channel makes reconstruction easy. Withholding it leaves speed and burst features derived from reports. Comparing loss across different observation sets would change the target. Uniform preferences give equal policy scores, so the first declared control wins ties. This is an in-sample diagnostic.</p>
+    </details>
+  </section>
+  <section id="forecast" hidden>
+    <h1>When does a shortcut change the choice?</h1>
+    <p>Keep the joint distribution or replace it with independent factors after each step. Vary the preference for speed class 2.</p>
+    <div class="controls">
+      <label>Forecast horizon <select id="horizon"></select></label>
+      <div class="scrub"><label for="logit">Preference logit <output id="d"></output></label>
+        <input type="range" id="logit" min="0" max="80" value="28"></div>
+    </div>
+    <div class="double">
+      <article><h2>Optimal control across horizons</h2>
+        <p>Vertical line marks your logit. Select any row to inspect a forecast.</p>
+        <div id="spans"></div>
+        <p class="caption"><i></i> At least one shared optimum &nbsp; <i class="different"></i> Disjoint choices</p>
+      </article>
+      <article class="aside" aria-live="polite">
+        <div class="tag" id="outcome"></div>
+        <div class="big" id="regret"></div>
+        <p>Extra cost under the joint forecast, in nats</p>
+        <div id="choices"></div>
+        <h2>Cumulative cost</h2><p>Lower is better. Bold entries mark minima.</p>
+        <table><thead><tr><th>Control</th><th>Joint</th><th>Projected</th></tr></thead><tbody id="costs"></tbody></table>
+      </article>
+    </div>
+    <details><summary>How are these intervals calculated?</summary>
+      <p>The small synthetic fixture fits a separate factorial model. Each forecast repeats a fixed cell and movement control without new observations. The common normalization term cancels in cost differences, so pairwise line intersections locate changes between sampled logits. The colored spans show open intervals. At a tie, one shared minimizer counts as agreement.</p>
+      <p>The cost combines speed risk and ambiguity. Extra cost uses the best joint score among all projected winners. Neither forecast represents a measured intervention.</p>
+    </details>
+  </section>
+  <section id="trial" hidden>
+    <h1>Does remembering a region help?</h1>
+    <p>Predict the next hidden cell from noisy past reports. Compare the two-scale model with every included alternative.</p>
+    <div class="controls"><label>Synthetic process <select id="lane"></select></label><p id="scope"></p></div>
+    <article>
+      <h2>Gain from region memory <span class="unit">nats per held-out step</span></h2>
+      <p id="summary" aria-live="polite"></p>
+      <div id="forest"></div>
+      <p id="precision" class="caption"></p>
+    </article>
+    <article id="repeats" hidden>
+      <h2>Fresh simulations <span class="unit" id="how-many"></span></h2>
+      <p>Each dot shows the gain from a fresh fit with new paths, split and noise. Lines show the observed range across runs.</p>
+      <div id="strip"></div>
+      <p class="caption">These runs use two fixed controls. Each simulation has equal weight. Ranges show variation across seeds, separate from the resampling intervals above.</p>
+    </article>
+    <details><summary>Inspect loss, accuracy and calibration</summary>
+      <table><thead><tr><th>Predictor</th><th>Loss</th><th>Top 1</th><th>Brier / cell</th><th>ECE</th></tr></thead><tbody id="scores"></tbody></table>
+    </details>
+    <details><summary>How strong is this evidence?</summary>
+      <p id="fit"></p>
+      <p>The shared grid defines the synthetic target. The filter retains a probability distribution over the previous quadrant and current cell. The comparison uses whole held-out travellers and the same noisy observations for all models. Intervals resample travellers and condition on this fit. They do not correct for multiple comparisons or choosing the strongest comparator on these data. These exploratory runs do not qualify a model for promotion.</p>
+    </details>
+  </section>
+  <footer class="flex"><span id="source"></span><button id="save">Download snapshot ↓</button></footer>
+</main>
+<script type="application/json" id="payload">/*DATA*/</script>
+<script>/*SCRIPT*/</script>
+</body></html>

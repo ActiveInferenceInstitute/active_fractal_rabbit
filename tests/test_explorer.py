@@ -1,0 +1,155 @@
+"""An offline experiment must preserve the numerical record outside the browser."""
+
+import csv
+import hashlib
+import json
+import re
+import shutil
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+
+from active_fractal_rabbit.explorer import build_explorer, verify_explorer
+from active_fractal_rabbit.explorer.bundle import _render, _files, ASSETS
+from active_fractal_rabbit.explorer.replay import ROOT
+from active_fractal_rabbit.release import MANIFEST_GLOBS
+
+
+@pytest.fixture(scope="module")
+def sample(tmp_path_factory):
+    dest = tmp_path_factory.mktemp("explorer")
+    assert build_explorer(dest) == dest / "index.html"
+    return dest
+
+
+def test_synthetic_replay_is_aligned_and_normalized(sample):
+    data = verify_explorer(sample)
+    assert data["claim_boundary"] == "synthetic-only"
+    assert len(data["package_sha256"]) == 64
+    replay = data["replay"]
+    rows = [r for t in replay["travellers"] for r in t["reports"]]
+    assert len(rows) == replay["n"] == 2400
+    assert sorted(r["index"] for r in rows) == list(range(2400))
+    assert replay["modes"]["withheld"]["channels"] == [
+        "time_of_day",
+        "speed",
+        "report_burst",
+    ]
+    for mode, summary in replay["modes"].items():
+        probs = np.array([r[mode]["p"] for r in rows])
+        assert probs.shape == (2400, 16)
+        np.testing.assert_allclose(probs.sum(axis=1), 1)
+        assert summary["max_posterior_gap"] == 0
+        assert summary["ties"] == len(rows)
+        assert summary["hits"] == sum(
+            r["cell"] == r[mode]["p"].index(max(r[mode]["p"])) for r in rows
+        )
+    assert replay["modes"]["visible"]["hits"] > replay["modes"]["withheld"]["hits"]
+    assert data["projection"]["fixture"] == "small"
+    assert data["trial"]["mode"] == "quick"
+    assert not data["trial"]["promotion_eligible"]
+    for lane in data["trial"]["lanes"]:
+        assert (
+            lane["comparator"]
+            == min(lane["rows"][1:], key=lambda row: row["mean_loss"])["name"]
+        )
+
+
+def test_portable_export_and_digest(sample):
+    original = (sample / "snapshot.json").read_text()
+    html = (sample / "index.html").read_text()
+    assert str(ROOT) not in html
+    assert "default-src 'none'" in html
+    assert all(
+        term not in html
+        for term in ("/*SCRIPT*/", "/*DATA*/", "/*STYLE*/", "fetch(", 'src="https:')
+    )
+    payload = re.search(r'id="payload">(.*?)</script>', html).group(1)
+    assert json.loads(payload) == json.loads(original)
+    assert (
+        len(list(csv.DictReader((sample / "replay.csv").read_text().splitlines())))
+        == 4800
+    )
+    assert (
+        len(list(csv.DictReader((sample / "comparison.csv").read_text().splitlines())))
+        == 20
+    )
+    manifest = json.loads((sample / "manifest.json").read_text())
+    for key, val in manifest["sha256"].items():
+        assert hashlib.sha256((sample / key).read_bytes()).hexdigest() == val
+    for name in ("index.html", "reader.js", "style.css"):
+        assert any(
+            (ASSETS / name) in ROOT.glob(glob)
+            for group, glob in MANIFEST_GLOBS
+            if group == "source"
+        )
+    assert b"</script><img" not in _render({"sample": "</script><img>"})
+
+
+def test_modified_assets_and_unrelated_files_preserved(sample, tmp_path):
+    directory = tmp_path / "run"
+    shutil.copytree(sample, directory)
+    with pytest.raises(ValueError, match="separate"):
+        build_explorer(directory, full=True)
+    html = directory / "index.html"
+    html.write_text("edited")
+    with pytest.raises(ValueError, match="mismatch"):
+        build_explorer(directory)
+    assert html.read_text() == "edited"
+    html.unlink()
+    with pytest.raises(ValueError, match="Missing"):
+        verify_explorer(directory)
+    html.symlink_to(sample / "index.html")
+    with pytest.raises(ValueError, match="nonregular"):
+        verify_explorer(directory)
+    link = tmp_path / "link"
+    link.symlink_to(sample)
+    with pytest.raises(ValueError, match="symlink"):
+        build_explorer(link)
+    snap = directory / "snapshot.json"
+    html.unlink()
+    snap.write_text('{"schema":"other"}')
+    with pytest.raises(ValueError, match="Unrecognized"):
+        verify_explorer(directory)
+    snap.write_text('{"schema":"rabbit-explorer/v1"}')
+    with pytest.raises(ValueError, match="Invalid"):
+        verify_explorer(directory)
+
+
+def test_verify_without_running_the_study(sample):
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(ROOT / "scripts/31_explore.py"),
+            "--output-dir",
+            str(sample),
+            "--verify-only",
+        ],
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    assert "Verified quick" in completed.stdout
+    data = verify_explorer(sample)
+    assert (sample / "manifest.json").read_bytes() == _files(data)["manifest.json"]
+
+
+def test_additional_runs_are_distinct_and_never_clobbered(sample, tmp_path):
+    with pytest.raises(ValueError, match="repeats"):
+        build_explorer(tmp_path, repeats=101)
+    with pytest.raises(ValueError, match="separate"):
+        build_explorer(sample, repeats=1)
+    out = tmp_path / "repeated"
+    build_explorer(out, repeats=1)
+    assert verify_explorer(out)["replications"]["repeats"] == 1
+    rows = list(csv.DictReader((out / "replications.csv").read_text().splitlines()))
+    assert len(rows) == 4 * 2
+    assert all(
+        float(row["gain_nats"])
+        == pytest.approx(
+            float(row["control_loss_nats"]) - float(row["region_loss_nats"])
+        )
+        for row in rows
+    )
