@@ -12,8 +12,8 @@ metadata is [`../config.yaml`](../config.yaml) and the rendered record is
 - Metadata only. Never copy project content, credentials, private URLs, or personal
   data into these documents, and never move private-repository content into a public
   repository.
-- Keep every claim true for a reader who has only this repository checked out, with no
-  vault and no parent monorepo.
+- Keep every claim true for a reader who has only this repository checked out, without
+  a parent monorepo.
 - Keep this folder self-contained: a directory that carries documents carries its own
   `README.md` and `AGENTS.md`.
 

@@ -35,6 +35,7 @@ Exit codes:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -45,11 +46,15 @@ import tempfile
 import time
 import tomllib
 from pathlib import Path
-from xml.etree import ElementTree
+from xml.etree.ElementTree import ParseError
+
+from defusedxml import ElementTree
 
 ROOT = Path(__file__).resolve().parents[1]
 PIN_PATH = ROOT / ".github" / "gnn-pin.json"
-UPSTREAM = "https://github.com/ActiveInferenceInstitute/Generalized_Notation_Notation.git"
+UPSTREAM = (
+    "https://github.com/ActiveInferenceInstitute/Generalized_Notation_Notation.git"
+)
 WORKFLOW = ".github/workflows/ci.yml"
 JOB = "gnn-conformance"
 CLONE_ATTEMPTS = 3
@@ -77,9 +82,7 @@ def read_revision(path: Path = PIN_PATH) -> str:
         raise PinError(f"pin file must contain a JSON object: {path}")
     revision = payload.get("commit") or payload.get("revision")
     if not isinstance(revision, str) or not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise PinError(
-            f"pin records no 40-character commit/revision: {revision!r}"
-        )
+        raise PinError(f"pin records no 40-character commit/revision: {revision!r}")
     return revision
 
 
@@ -106,22 +109,25 @@ def verify_checkout(checkout: Path, revision: str) -> None:
     head = _head(checkout)
     if head != revision:
         raise PinError(
-            f"checkout {checkout} is at {head}, not the pinned revision {revision}; "
-            "check out the pin or unset GNN_CHECKOUT to let the gate clone it"
+            f"checkout {checkout} is at {head}, expected revision {revision}"
         )
-    dirty = _git(checkout, "status", "--porcelain")
+    dirty = _git(checkout, "status", "--porcelain", "--untracked-files=all")
     if dirty.returncode != 0:
         raise PinError(f"cannot read status of {checkout}: {dirty.stderr.strip()}")
     if dirty.stdout.strip():
-        raise PinError(f"checkout {checkout} has local changes; the gate requires a clean pin")
+        raise PinError(
+            f"checkout {checkout} has local changes; the gate requires a clean pin"
+        )
 
 
 def clone_pin(revision: str, scratch: Path) -> Path:
     """Clone the pinned revision into *scratch* and verify the checkout."""
 
-    checkout = scratch / "gnn"
+    # Never clear a caller-owned checkout, even on retries.
+    checkout = Path(tempfile.mkdtemp(prefix="pin-", dir=scratch)) / "gnn"
     for attempt in range(1, CLONE_ATTEMPTS + 1):
-        shutil.rmtree(checkout, ignore_errors=True)
+        if attempt > 1:
+            shutil.rmtree(checkout, ignore_errors=True)
         clone = subprocess.run(
             [
                 "git",
@@ -140,7 +146,9 @@ def clone_pin(revision: str, scratch: Path) -> Path:
         )
         fetched = False
         if clone.returncode == 0 and (checkout / ".git").exists():
-            fetch = _git(checkout, "fetch", "--quiet", "--depth", "1", "origin", revision)
+            fetch = _git(
+                checkout, "fetch", "--quiet", "--depth", "1", "origin", revision
+            )
             if fetch.returncode == 0:
                 result = _git(checkout, "checkout", "--quiet", revision)
                 fetched = result.returncode == 0 and _head(checkout) == revision
@@ -211,7 +219,7 @@ def ensure_parser(checkout: Path) -> Path:
         if not python.exists():
             return None
         return subprocess.run(
-            [str(python), "-c", "import gnn; print(gnn.__version__)"],
+            [str(python), "-B", "-c", "import gnn; print(gnn.__file__)"],
             cwd=str(checkout),
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -238,6 +246,9 @@ def ensure_parser(checkout: Path) -> Path:
     if result is None or result.returncode != 0:
         stderr = "" if result is None else result.stderr.strip()[-2000:]
         raise PinError(f"pinned parser is not importable: {stderr}")
+    module = Path(result.stdout.strip()).resolve()
+    if not module.is_relative_to((checkout / "src" / "gnn").resolve()):
+        raise PinError(f"parser import does not belong to the pinned source: {module}")
     return python
 
 
@@ -303,10 +314,12 @@ def run_reader(python: Path) -> tuple[list[str], int]:
     print(f"  verdict: {'ok' if report.get('ok') else 'FAILED'}")
 
     failures: list[str] = []
-    if result.returncode != 0 or not report.get("ok"):
-        errors = [
-            finding for finding in report.get("findings", []) if finding.get("level") == "error"
-        ]
+    if count <= 0:
+        failures.append("the shared reader validated no specifications")
+    if not pointer.get("ok"):
+        failures.append("missing or invalid GNN pointer")
+    if result.returncode != 0 or not report.get("ok") or report.get("findings"):
+        errors = report.get("findings", [])
         if errors:
             failures.extend(
                 f"{finding.get('code')}: {finding.get('message')}" for finding in errors
@@ -321,6 +334,8 @@ def run_parser_tests(checkout: Path, evidence: Path) -> list[str]:
 
     junit = evidence / "gnn-pytest.xml"
     env = dict(os.environ)
+    # The conformance suite must run in full even if a caller selected a subset.
+    env.pop("PYTEST_ADDOPTS", None)
     env["GNN_CHECKOUT"] = str(checkout)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     result = subprocess.run(
@@ -348,18 +363,47 @@ def run_parser_tests(checkout: Path, evidence: Path) -> list[str]:
         return [f"tests/test_gnn_spec.py exited {result.returncode}"]
     if not junit.is_file():
         return [f"pytest did not write {junit}"]
-    report = ElementTree.parse(junit)
+    return []
+
+
+def check_report(scratch: Path, head: str | None, revision: str, count: int) -> None:
+    """Validate and hash the same JUnit bytes. Only record reviewed source runs."""
+
+    data = (scratch / "gnn-pytest.xml").read_bytes()
+    report = ElementTree.fromstring(data)
     cases = report.findall(".//testcase")
     if not cases:
-        return ["the pinned parser suite reported no test cases"]
-    blocked = [
-        tag
-        for tag in ("skipped", "failure", "error")
-        if report.findall(f".//{tag}")
-    ]
-    if blocked:
-        return [f"the pinned parser suite reported {blocked}; zero skips are required"]
-    return []
+        raise PinError("the pinned parser suite reported no test cases")
+    for tag in ("skipped", "failure", "error"):
+        if report.findall(f".//{tag}"):
+            raise PinError(
+                f"the pinned parser suite reported {tag}. All tests must pass"
+            )
+    suites = list(report.iter("testsuite"))
+    if (
+        not suites
+        or any(
+            int(suite.get(key, "0")) != 0
+            for suite in suites
+            for key in ("skipped", "failures", "errors")
+        )
+        or sum(int(suite.get("tests", "0")) for suite in suites) != len(cases)
+    ):
+        raise PinError("inconsistent pytest suite totals")
+    if not head:
+        return
+    result = {
+        "source_head": head,
+        "parser_head": revision,
+        "pin_sha256": hashlib.sha256(PIN_PATH.read_bytes()).hexdigest(),
+        "report_sha256": hashlib.sha256(data).hexdigest(),
+        "specifications": count,
+        "tests": len(cases),
+        "skipped": 0,
+    }
+    with (scratch / "gnn-result.json").open("x", encoding="utf-8") as stream:
+        json.dump(result, stream, indent=2, sort_keys=True)
+        stream.write("\n")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -379,29 +423,58 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     scratch_override = args.scratch or (
-        Path(os.environ["GNN_SCRATCH"]).expanduser() if os.environ.get("GNN_SCRATCH") else None
+        Path(os.environ["GNN_SCRATCH"]).expanduser()
+        if os.environ.get("GNN_SCRATCH")
+        else None
     )
+    expected = os.environ.get("GNN_EXPECTED_HEAD")
+    if expected is not None and (
+        not re.fullmatch(r"[0-9a-f]{40}", expected) or scratch_override is None
+    ):
+        print(
+            "gnn conformance: GNN_EXPECTED_HEAD requires a full commit ID and explicit scratch directory",
+            file=sys.stderr,
+        )
+        return 2
     scratch = scratch_override or Path(tempfile.mkdtemp(prefix="afr-gnn-"))
     scratch.mkdir(parents=True, exist_ok=True)
     created_scratch = scratch_override is None
     try:
+        if expected:
+            verify_checkout(ROOT, expected)
+            for name in ("gnn-result.json", "gnn-pytest.xml"):
+                if (scratch / name).exists() or (scratch / name).is_symlink():
+                    raise PinError(
+                        f"refusing to overwrite {name}. Use a fresh scratch directory"
+                    )
         override = os.environ.get("GNN_CHECKOUT")
         if override:
             checkout = Path(override).expanduser().resolve()
             if not checkout.is_dir():
                 raise PinError(f"GNN_CHECKOUT is not a directory: {checkout}")
-            verify_checkout(checkout, revision)
         else:
             checkout = clone_pin(revision, scratch)
+        verify_checkout(checkout, revision)
         python = ensure_parser(checkout)
         failures, spec_count = run_reader(python)
         if not failures:
             failures = run_parser_tests(checkout, scratch)
-    except (PinError, OSError, subprocess.SubprocessError) as error:
+        if not failures:
+            verify_checkout(checkout, revision)
+            if expected:
+                verify_checkout(ROOT, expected)
+            check_report(scratch, expected, revision, spec_count)
+    except (
+        PinError,
+        OSError,
+        ParseError,
+        ValueError,
+        subprocess.SubprocessError,
+    ) as error:
         print(f"gnn conformance: {error}", file=sys.stderr)
         return 1
     finally:
-        if created_scratch and not os.environ.get("GNN_CHECKOUT"):
+        if created_scratch:
             shutil.rmtree(scratch, ignore_errors=True)
 
     if failures:
