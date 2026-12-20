@@ -238,158 +238,163 @@ def _privacy_utility_frontier(
     plt.close(fig)
 
 
+def _repeat_headline(summary: dict, rows: list[dict]) -> tuple[str, str]:
+    """Report availability independently of the scientific decision."""
+    done = [row for row in rows if row.get("status") == "completed"]
+    n = len(done)
+    passed = sum(r.get("graceful_degradation_tradeoff") is True for r in done)
+    distinct = summary.get("distinct_draws")
+    counts = f"{n} of {len(rows)} completed"
+    if type(distinct) is int:
+        counts += f"   ·   {distinct} distinct"
+    if n:
+        counts += f"   ·   Both trends {passed}/{n}"
+    if n == 0:
+        outcome = "No completed inputs"
+    elif n != len(rows):
+        outcome = "Incomplete audit"
+    elif distinct == 1:
+        outcome = "Only one distinct input"
+    elif (
+        summary.get("can_claim_graceful_repeated_tradeoff") is True
+        and passed == n
+        and isinstance(distinct, int)
+        and distinct > 1
+    ):
+        outcome = "Repeated trend confirmed on these inputs"
+    else:
+        outcome = "Repeated trend unconfirmed"
+    return counts, outcome
+
+
 def _privacy_utility_repeats(
     summary: dict[str, object], path: Path, palette: dict[str, str]
 ) -> None:
-    rows = summary.get("rows") if isinstance(summary.get("rows"), list) else []
-    completed = [
-        row
-        for row in rows
-        if isinstance(row, dict) and row.get("status") == "completed"
-    ]
-    unavailable = [
-        row
-        for row in rows
-        if isinstance(row, dict) and row.get("status") != "completed"
-    ]
-    fig, (ax0, ax1) = plt.subplots(
+    """Align each input's endpoint utilities with its all-grid decisions."""
+    rows = [row for row in summary.get("rows", []) if isinstance(row, dict)]
+    count, outcome = _repeat_headline(summary, rows)
+    fig, (left, right) = plt.subplots(
         1,
         2,
-        figsize=(13.2, 6.4),
-        gridspec_kw={"width_ratios": [1.2, 1.0]},
+        figsize=(12.2, max(5.0, 2.5 + len(rows) * 0.44)),
+        gridspec_kw={"width_ratios": [1.1, 1]},
+        sharey=True,
     )
-    if not completed:
-        for ax in (ax0, ax1):
-            ax.text(
-                0.5,
-                0.5,
-                "repeat privacy-utility audit unavailable",
-                ha="center",
-                va="center",
-                transform=ax.transAxes,
-            )
-            ax.set_xticks([])
-            ax.set_yticks([])
-        fig.tight_layout()
-        fig.savefig(path)
-        plt.close(fig)
-        return
-
-    x = np.arange(len(completed))
-    labels = [
-        "canonical"
-        if str(row.get("realization_id")) == "canonical_fixture"
-        else str(row.get("realization_id", "?")).replace(
-            "variance_realization_", "var "
-        )
-        for row in completed
-    ]
-    finest = [float(row.get("finest_excess_utility_bits", 0.0)) for row in completed]
-    coarsest = [
-        float(row.get("coarsest_excess_utility_bits", 0.0)) for row in completed
-    ]
-    ax0.plot(
-        x,
-        finest,
-        marker="o",
-        color=palette.get("blue", "#0072B2"),
-        lw=1.8,
-        label="finest utility",
-    )
-    ax0.plot(
-        x,
-        coarsest,
-        marker="s",
-        color=palette.get("orange", "#E69F00"),
-        lw=1.8,
-        label="coarsest utility",
-    )
-    ax0.set_xticks(x)
-    ax0.set_xticklabels(labels, rotation=35, ha="right", fontsize=TICK_FONT_SIZE)
-    ax0.set_ylabel("shuffle-corrected excess utility (bits)", fontsize=METRIC_FONT_SIZE)
-    ax0.set_title(
-        "Repeated privacy-utility spread",
-        loc="left",
-        fontsize=PANEL_HEADING_FONT_SIZE,
-        fontweight="bold",
-    )
-    ax0.legend(loc="best", fontsize=LEGEND_FONT_SIZE)
-    ax0.grid(axis="y", alpha=0.25)
-
-    statuses = ["completed", "unavailable"]
-    counts = [len(completed), len(unavailable)]
-    colors = [palette.get("green", "#009E73"), palette.get("gray", "#595959")]
-    ax1.bar(statuses, counts, color=colors, edgecolor="#111111", linewidth=0.5)
-    for idx, count in enumerate(counts):
-        ax1.text(
-            idx,
-            count + 0.05,
-            str(count),
-            ha="center",
-            va="bottom",
-            fontsize=SMALL_LABEL_FONT_SIZE,
+    try:
+        fig.suptitle(
+            outcome + "\n" + count,
+            ha="left",
+            x=0.04,
+            y=0.975,
+            fontsize=PANEL_HEADING_FONT_SIZE,
             fontweight="bold",
+            linespacing=1.55,
         )
-    ax1.set_ylim(0, max(counts + [1]) * 1.28)
-    ax1.set_ylabel("realization rows", fontsize=METRIC_FONT_SIZE)
-    unavailable_count = int(summary.get("unavailable_count", len(unavailable)) or 0)
-    graceful_repeats = int(summary.get("n_graceful_degradation", 0) or 0)
-    completed_count = int(summary.get("completed_count", len(completed)) or 0)
-    if unavailable_count > 0:
-        repeat_gate_title = "Unavailable repeats block stability wording"
-    elif not summary.get("can_claim_graceful_repeated_tradeoff"):
-        repeat_gate_title = "Graceful-degradation repeats block stability wording"
-    else:
-        repeat_gate_title = "Repeated gate clears conditional stability wording"
-    ax1.set_title(
-        repeat_gate_title,
-        loc="left",
-        fontsize=PANEL_HEADING_FONT_SIZE,
-        fontweight="bold",
-    )
-    ax1.text(
-        0.98,
-        0.95,
-        "\n".join(
-            [
-                f"completed={completed_count}",
-                f"unavailable={unavailable_count}",
-                f"graceful repeats={graceful_repeats}",
-                (
-                    "repeat claim: "
-                    f"{'allowed' if summary.get('can_claim_graceful_repeated_tradeoff') else 'blocked'}"
-                ),
-            ]
-        ),
-        transform=ax1.transAxes,
-        ha="right",
-        va="top",
-        fontsize=ANNOTATION_FONT_SIZE,
-        bbox={"facecolor": "white", "edgecolor": "#BBBBBB", "alpha": 0.88, "pad": 4.0},
-    )
-    # Derive the suptitle from the same gate state as the right-panel title so
-    # the two can never contradict (F6-23). When the conditional gate clears,
-    # the repeats are deterministic reruns, not independent-sample stability, so
-    # the cleared wording says exactly that rather than claiming "stability".
-    if unavailable_count > 0:
-        suptitle = "Repeated privacy-utility audit is partial: unavailable repeats block stability wording"
-    elif not summary.get("can_claim_graceful_repeated_tradeoff"):
-        suptitle = "Repeated privacy-utility audit is partial: graceful-degradation repeats block stability wording"
-    else:
-        suptitle = (
-            "Repeated privacy-utility audit: deterministic reruns clear the conditional gate "
-            "(determinism, not independent-sample stability)"
+        if not rows:
+            left.axis("off")
+            right.axis("off")
+            fig.savefig(path)
+            return
+        fig.subplots_adjust(
+            left=0.175,
+            right=0.97,
+            wspace=0.09,
+            top=1 - 1.95 / fig.get_figheight(),
+            bottom=0.92 / fig.get_figheight(),
         )
-    fig.suptitle(
-        suptitle,
-        x=0.01,
-        ha="left",
-        fontsize=SMALL_LABEL_FONT_SIZE,
-        fontweight="bold",
-    )
-    fig.tight_layout(rect=(0, 0, 1, 0.93))
-    fig.savefig(path)
-    plt.close(fig)
+        names = []
+        columns = (
+            "utility_monotone_decreasing",
+            "risk_monotone_decreasing",
+            "min_collection_found",
+        )
+        blue = palette.get("blue", "#0072B2")
+        orange = palette.get("orange", "#E69F00")
+        for i, row in enumerate(rows):
+            name = str(row.get("realization_id", "?"))
+            name = (
+                "Fixture"
+                if name == "canonical_fixture"
+                else name.replace("variance_realization_", "Draw ")
+            )
+            if row.get("duplicate_of_canonical"):
+                name += " (copy)"
+            names.append(name)
+            if i % 2 == 0:
+                for ax in (left, right):
+                    ax.axhspan(i - 0.5, i + 0.5, color="#F0F4F6", zorder=0)
+            if row.get("status") != "completed":
+                for ax in (left, right):
+                    ax.text(
+                        0.5,
+                        i,
+                        "Unavailable",
+                        transform=ax.get_yaxis_transform(),
+                        va="center",
+                        ha="center",
+                        fontsize=SMALL_LABEL_FONT_SIZE,
+                        color="#595959",
+                    )
+                continue
+            coarse = row["coarsest_excess_utility_bits"]
+            fine = row["finest_excess_utility_bits"]
+            left.plot([coarse, fine], [i, i], color="#7E909A", lw=2, zorder=1)
+            left.scatter(fine, i, s=92, marker="o", color=blue, zorder=2)
+            left.scatter(coarse, i, s=75, marker="s", color=orange, zorder=3)
+            for col, key in enumerate(columns):
+                flag = row.get(key)
+                right.text(
+                    col,
+                    i,
+                    "Yes" if flag is True else "No" if flag is False else "—",
+                    color="#015C50"
+                    if flag is True
+                    else "#583324"
+                    if flag is False
+                    else "#555555",
+                    ha="center",
+                    va="center",
+                    weight="bold" if flag is True else "normal",
+                    fontsize=SMALL_LABEL_FONT_SIZE,
+                )
+        left.set_ylim(len(rows) - 0.5, -0.5)
+        left.set_yticks(np.arange(len(names)), names, fontsize=SMALL_LABEL_FONT_SIZE)
+        left.set_xlabel("Excess utility (bits)", fontsize=METRIC_FONT_SIZE)
+        left.grid(axis="x", alpha=0.18)
+        left.margins(x=0.08)
+        for marker, color, label in [
+            ("o", blue, "Finest grid"),
+            ("s", orange, "Coarsest grid"),
+        ]:
+            left.scatter([], [], marker=marker, color=color, label=label, s=80)
+        left.legend(
+            ncol=2,
+            loc="lower left",
+            bbox_to_anchor=(0, 1.02),
+            borderaxespad=0,
+            fontsize=LEGEND_FONT_SIZE,
+            frameon=False,
+            handletextpad=0.3,
+            columnspacing=0.7,
+        )
+        right.set_xlim(-0.5, 2.5)
+        right.set_xticks(
+            [0, 1, 2],
+            ["Utility\nnever rose", "Risk\nnever rose", "Minimum\nfound"],
+            fontsize=SMALL_LABEL_FONT_SIZE,
+        )
+        right.tick_params(
+            top=False, labeltop=True, bottom=False, labelbottom=False, left=False, pad=8
+        )
+        right.set_xlabel(
+            "Decisions across all grids", fontsize=METRIC_FONT_SIZE, labelpad=19
+        )
+        for ax in (left, right):
+            ax.spines[["left", "top", "right"]].set_visible(False)
+            ax.tick_params(axis="y", length=0, pad=8)
+        fig.savefig(path)
+    finally:
+        plt.close(fig)
 
 
 def _synthetic_task_utility_privacy(

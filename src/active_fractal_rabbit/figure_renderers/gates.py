@@ -10,6 +10,7 @@ from matplotlib.lines import Line2D
 
 from ..figure_style import (
     ANNOTATION_FONT_SIZE,
+    gate_verdict_label,
     LEGEND_FONT_SIZE,
     METRIC_FONT_SIZE,
     SMALL_LABEL_FONT_SIZE,
@@ -172,7 +173,7 @@ def _m10_forward_gates(
         axes[0].set_title("Canonical fixture metrics", loc="left")
 
         status_labels = [
-            str(row.get("verdict", "unknown")).replace("_", " ") for row in rows
+            gate_verdict_label(row.get("verdict", "unknown")) for row in rows
         ]
         axes[1].barh(
             y,
@@ -195,7 +196,7 @@ def _m10_forward_gates(
         axes[1].set_yticklabels(names, fontsize=TICK_FONT_SIZE)
         axes[1].invert_yaxis()
         axes[1].set_xticks([])
-        axes[1].set_title("Verdicts: nulls stay visible", loc="left")
+        axes[1].set_title("Measured outcomes", loc="left")
     else:
         for axis in axes:
             axis.text(
@@ -209,7 +210,7 @@ def _m10_forward_gates(
             axis.set_xticks([])
             axis.set_yticks([])
     fig.suptitle(
-        f"M10+ promoted forward gates: {summary.get('status', 'unavailable')}",
+        f"Synthetic checks   ·   execution {summary.get('status', 'unavailable')}",
         x=0.02,
         ha="left",
     )
