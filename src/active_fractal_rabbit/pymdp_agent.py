@@ -74,9 +74,9 @@ def run_pymdp_inference(
     action selection from the policy posterior, and empirical-prior update
     through the selected control's transition slice. Predictive loss uses the
     same formula as the reference filter (negative log prior predictive of the
-    actual observation) and is identical at step 0; the traces diverge
-    thereafter by construction, because each lane evolves its own empirical
-    prior through its own action-selection rule.
+    actual observation). Each traveller starts from the fitted D. Within a
+    trajectory the two lanes may select different controls. When validating a
+    subsequence, even an omitted first row must break the prior chain.
     """
 
     import time
@@ -110,8 +110,10 @@ def run_pymdp_inference(
 
     exact_inference_delta = 0.0
     loop_start = time.perf_counter()
-    prior = [jnp.asarray(model.D)[None]]
+    starts = np.cumsum(sequence.is_first_observation)[list(selected_indices)]
     for idx, obs in enumerate(evidence):
+        if idx == 0 or starts[idx] != starts[idx - 1]:
+            prior = [jnp.asarray(model.D)[None]]
         prior_np = np.asarray(prior[0]).reshape(n_states)
         likelihood = np.ones(n_states, dtype=float)
         for matrix, index in zip(model.A, obs):

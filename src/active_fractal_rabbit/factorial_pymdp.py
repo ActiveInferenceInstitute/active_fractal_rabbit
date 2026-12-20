@@ -279,11 +279,12 @@ def run_factorial_pymdp_inference(
     )
     state_validation_steps = 0
     uniform_policy = np.full(n_policies, 1.0 / n_policies, dtype=float)
-    prior = [jnp.asarray(vector)[None] for vector in model.D]
     matched_delta = 0.0
     mean_field_exact_gap = 0.0
     loop_start = time.perf_counter()
     for idx, obs in enumerate(evidence):
+        if idx == 0 or sequence.is_first_observation[idx]:
+            prior = [jnp.asarray(vector)[None] for vector in model.D]
         prior_np = [
             np.asarray(item).reshape(size)
             for item, size in zip(prior, model.factor_sizes)
@@ -362,7 +363,7 @@ def run_factorial_pymdp_inference(
         entropies[idx] = sum(_entropy(q) for q in q_arrays)
     total_runtime = time.perf_counter() - loop_start
 
-    mode_metrics = _mode_metrics(model, posterior_by_factor)
+    mode_metrics = _mode_metrics(posterior_by_factor, sequence.is_first_observation)
     metrics = {
         "factorial_pymdp_n_factors": float(len(model.factor_names)),
         "factorial_pymdp_n_joint_states": float(np.prod(model.factor_sizes)),
@@ -754,7 +755,7 @@ def _likelihood_at_state(
 
 
 def _mode_metrics(
-    model: FactorialPomdpModel, posteriors: dict[str, np.ndarray]
+    posteriors: dict[str, np.ndarray], first: np.ndarray
 ) -> dict[str, float]:
     movement = posteriors["movement_mode"]
     cognitive = posteriors["cognitive_proxy_mode"]
@@ -770,10 +771,10 @@ def _mode_metrics(
             np.mean([_entropy(row) for row in cognitive])
         ),
         "factorial_pymdp_movement_mode_stability": _stability(
-            np.argmax(movement, axis=1)
+            np.argmax(movement, axis=1), first
         ),
         "factorial_pymdp_cognitive_proxy_stability": _stability(
-            np.argmax(cognitive, axis=1)
+            np.argmax(cognitive, axis=1), first
         ),
         "factorial_pymdp_mean_movement_mode_confidence": float(
             np.mean(np.max(movement, axis=1))
@@ -971,10 +972,12 @@ def _read_json(path: Path, default: dict[str, Any]) -> dict[str, Any]:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _stability(labels: np.ndarray) -> float:
-    if labels.size <= 1:
+def _stability(labels: np.ndarray, first: np.ndarray) -> float:
+    """Fraction of within-trajectory pairs retaining their mode."""
+    pairs = ~np.asarray(first[1:], dtype=bool)
+    if not pairs.any():
         return 1.0
-    return float(np.mean(labels[1:] == labels[:-1]))
+    return float(np.mean((labels[1:] == labels[:-1])[pairs]))
 
 
 def _maybe_number(value: object) -> float | None:

@@ -7,7 +7,7 @@ The inference backbone is a discrete-state POMDP constructed from sparse waypoin
 - **Likelihood A(m)** — per-modality observation matrices: P(o(m) | s), normalized columns.
 - **Transition B(u)** — control-conditioned dynamics: P(s' | s, u), learned from within-traveller cell transitions, normalized columns.
 - **Preferences C(m)** — logged preference distributions over observations (zeros by default).
-- **Initial prior D** — P(s₀), seeded from the first observed cell on the train travellers.
+- **Initial prior D** — P(s₀), seeded from the first included cell with smoothing in the single-factor model.
 
 The model is deterministic once constructed and frozen during evaluation. A single control u is selected at each step (nominally `empirical_continuation`, which learns the observed transition distribution; alternatively `high_entropy_exploration` or `identity`). All arrays are built by `pomdp.py` using Dirichlet pseudocounts, with configurable smoothing.
 
@@ -16,21 +16,26 @@ The model is deterministic once constructed and frozen during evaluation. A sing
 The reference filter is a pure Bayesian state-space recursion, implemented in the active-inference diagnostic lane and the fair-comparison analyses:
 
 ```
-prior[0] = D
-posterior[i] = σ(log D[i] + Σ_m log A(m)[o[i](m), :])
-D[i+1] = normalize(B[u[i-1], :] @ posterior[i])
+prior[0] = D  # restart at each traveller's first report
+posterior[i] = σ(log prior[i] + Σ_m log A(m)[o[i](m), :])
+prior[i+1] = normalize(B[:, :, u[i]] @ posterior[i])
 ```
 
-where σ normalizes onto the simplex. The predictive loss at step i is:
+Here σ denotes softmax. The reference filter, fixed baseline and pymdp lanes
+start each traveller from their fitted initial distributions. The mode stability
+diagnostic counts only consecutive reports from the same traveller. The
+predictive loss at step i is
 ```
-ℓ[i] = -log P(o[i] | D[i]) = -log(Σ_s P(o[i] | s) D[i](s))
+ℓ[i] = -log P(o[i] | prior[i]) = -log(Σ_s P(o[i] | s) prior[i](s))
 ```
 
 This recursion has no approximation; it computes exact posterior probabilities. All online-adaptation and modality-weighting levers operate within this same forward-pass structure — no re-inference, no variational fixed-point iteration. Emission smoothing is a dominant control: a sharp emission (low smoothing) makes P(s | obs) peaky, approaching identity when the location observation *is* the cell itself; a diffuse emission leaves the agent uncertain, forcing temporal belief to carry more weight.
 
 ## The Evaluation Harness Uses Locked Splits
 
-All scoring follows a traveller-stratified locked split (from `sota_benchmark.py` and `aif_sweep.py`):
+The ordinary pipeline reports in-sample diagnostics and separately scores
+a held-out suffix of each eligible trajectory. The benchmark and sweep
+(`sota_benchmark.py` and `aif_sweep.py`) instead partition whole travellers.
 - **Train travellers:** used once to estimate A, B, D from observed cell transitions.
 - **Holdout travellers:** scored prequentially, never seen during estimation.
 - **No within-traveller leakage:** each traveller's stream is entirely in either train or holdout; the split is deterministic on seed and sorted traveller IDs.
