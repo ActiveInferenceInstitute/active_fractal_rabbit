@@ -74,3 +74,23 @@ def test_claim_ledger_figure_count_matches_visual_quality_audit() -> None:
 
     assert match is not None
     assert int(match.group(1)) == int(audit["figure_count"])
+
+
+def test_ledger_distinguishes_fixture_inputs_from_later_products() -> None:
+    root = Path(__file__).resolve().parents[1]
+    ledger = root / "docs" / "validation" / "claim_ledger.md"
+    text = ledger.read_text(encoding="utf-8")
+    cited = set(cited_generated_artifacts(ledger))
+    assert "output/runs/latent_regime_hmm.json" in cited
+    assert not re.search(r"\]\((?:\.\./)*output/", text)
+    for later in (
+        "render_manifest.json",
+        "release_manifest.json",
+        "runs/fractalrabbit_external/provenance_manifest.json",
+        "runs/sensitivity_summary_external.json",
+    ):
+        assert f"output/{later}" not in cited
+        assert f"`{later}`" in text
+    for script in ("07_run_full_study.py", "29_finalize_publication_package.py"):
+        assert f"](../../scripts/{script})" in text
+        assert (root / "scripts" / script).is_file()
