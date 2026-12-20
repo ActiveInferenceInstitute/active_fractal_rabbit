@@ -38,7 +38,136 @@ class TokenProvenanceSpec:
     optional: bool = False
 
 
+# Direct bindings are shared between the manuscript producer and verifier.
+# A missing preview input stays explicit. The release verifier requires the
+# artifact to exist and re-derives each token from its declared path.
+STUDY_RESULT_SPECS = (
+    TokenProvenanceSpec(
+        "MODEL_COMPARISON_AIF_METHOD",
+        "output/runs/model_comparison_leaderboard.json",
+        ("aif_method",),
+        formatter="str",
+    ),
+    TokenProvenanceSpec(
+        "MODEL_COMPARISON_AIF_CI_LOW",
+        "output/runs/model_comparison_leaderboard.json",
+        ("aif_vs_strongest_non_aif_paired_ci_low",),
+        formatter="nullable_fmt",
+    ),
+    TokenProvenanceSpec(
+        "MODEL_COMPARISON_AIF_CI_HIGH",
+        "output/runs/model_comparison_leaderboard.json",
+        ("aif_vs_strongest_non_aif_paired_ci_high",),
+        formatter="nullable_fmt",
+    ),
+    TokenProvenanceSpec(
+        "STRUCTURE_CROSS_BEATS_DYNAMICS_COUNT",
+        "output/runs/structure_recovery_analysis.json",
+        ("cross_generator", "beats_dynamics_only_count"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "STRUCTURE_FIXTURE_DEEP_LATENT_TV",
+        "output/runs/structure_recovery_analysis.json",
+        ("lanes", ("label", "fixture"), "tv_deep_latent"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "STRUCTURE_FIXTURE_DYNAMICS_ONLY_TV",
+        "output/runs/structure_recovery_analysis.json",
+        ("lanes", ("label", "fixture"), "tv_dynamics_only"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "STRUCTURE_SELECTED_LANE",
+        "output/runs/structure_recovery_analysis.json",
+        ("selected_lane",),
+        formatter="str",
+    ),
+    TokenProvenanceSpec(
+        "POISONING_LANE_SUMMARY",
+        "output/runs/forward_gates_summary.json",
+        ("integrity_summary",),
+        formatter="str",
+    ),
+    TokenProvenanceSpec(
+        "HARDENED_ANOMALY_SOURCE",
+        "output/runs/hardened_anomaly_analysis.json",
+        ("source_label",),
+        formatter="str",
+    ),
+    TokenProvenanceSpec(
+        "HARDENED_ANOMALY_TIMING_VFE_AUC",
+        "output/runs/hardened_anomaly_analysis.json",
+        ("timing_manipulation", "vfe_auc"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "HARDENED_ANOMALY_TIMING_MARKOV_AUC",
+        "output/runs/hardened_anomaly_analysis.json",
+        ("timing_manipulation", "markov_auc"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "FACTORIAL_PYMDP_POLICY_STEPS",
+        "output/runs/factorial_pymdp_analysis_fixture.json",
+        ("metrics", "factorial_pymdp_policy_evaluation_steps"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "FACTORIAL_PYMDP_VALIDATED_ROWS",
+        "output/runs/factorial_pymdp_analysis_fixture.json",
+        ("metrics", "factorial_pymdp_vfe_evaluation_steps"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "FACTORIAL_PYMDP_TOTAL_ROWS",
+        "output/runs/factorial_pymdp_analysis_fixture.json",
+        ("metrics", "factorial_pymdp_inference_rows"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "PRIVACY_UTILITY_REPEATS_MONOTONE",
+        "output/runs/privacy_utility_frontier_repeats.json",
+        ("n_graceful_degradation",),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "PRIVACY_UTILITY_REPEATS_MINIMUM",
+        "output/runs/privacy_utility_frontier_repeats.json",
+        ("n_min_collection_found",),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "MULTIPLICITY_PRIMARY_CLEARS",
+        "output/runs/multiplicity_ledger.json",
+        ("primary_individual",),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "MULTIPLICITY_DIAGNOSTIC_HOLM",
+        "output/runs/multiplicity_ledger.json",
+        ("diagnostic_holm",),
+        formatter="fmt",
+    ),
+)
+
+
+def study_result_tokens(sources: dict[str, dict]) -> dict[str, str]:
+    result = {}
+    for spec in STUDY_RESULT_SPECS:
+        data = sources[Path(spec.path).stem]
+        if not data or data.get("status") == "unavailable":
+            result[spec.token] = "unavailable"
+            continue
+        result[spec.token] = _format_value(
+            _extract(data, spec.value_path, spec.token), spec.formatter
+        )
+    return result
+
+
 DEFAULT_TOKEN_PROVENANCE: tuple[TokenProvenanceSpec, ...] = (
+    *STUDY_RESULT_SPECS,
     TokenProvenanceSpec(
         "OBSERVATION_COUNT", "output/runs/default/metrics.json", ("n_observations",)
     ),

@@ -103,38 +103,42 @@ This is **residual_localized_without_location**, measured rather than assumed. I
 
 ## Poisoning Robustness Is Data-Integrity Self-Monitoring
 
-[`poisoning_robustness.py`](../../src/active_fractal_rabbit/poisoning_robustness.py) measures a **defensive** question: Does the analyst's own active-inference generative model **detect** when fed tampered or inconsistent input observations?
+[`poisoning_robustness.py`](../../src/active_fractal_rabbit/poisoning_robustness.py) asks whether a model assigns higher predictive surprise to altered synthetic reports than to unchanged ones. ROC AUC summarizes how well the scores rank those reports.
 
 ### Stressors Stay Synthetic
 
-Three crude stressors (never optimized, never emitted by the generator, never made evasive):
-- **Teleport**: Jump a cell to the farthest grid location.
-- **Label-flip**: Relabel a cell randomly.
-- **Subtle drift**: Shift one grid step.
+The diagnostic changes a selection of reports after the first report for each traveller.
 
-These test whether the filter's per-step variational free energy (surprise) rises when the input is corrupted. **This is not an attack tool; it is a diagnostic self-check.** Operators use it to decide whether to trust downstream analysis when the input data are suspicious.
+- **Teleport** moves a report to a cell at maximum Manhattan distance.
+- **Label flip** draws a different cell uniformly.
+- **Cyclic shift** (`drift`) advances the column and wraps the last column to the first. This can move a report across the grid.
 
-### VFE Surprise Faces the Markov Baseline
+### How the models use reported history
 
-The key comparison:
-- **VFE poison detection**: ROC AUC of the generative model's surprise at poisoned steps.
-- **Markov baseline**: A cheap first-order Markov model's surprise; if VFE gains over Markov, the active-inference model structure helps.
-- **Novelty baseline**: Naive "have we seen this cell before?" detector.
+The primary reference and Markov models score each report before updating their counts. Both retain counts across travellers, with no transitions between travellers. Stored traveller order can differ from the order of events across the population. The Markov score uses only cells. The reference score is the negative log predictive probability of the joint report, with a numerical floor on the probability. It also uses time, burst and speed categories, including speed computed from the original coordinates. Discretization precedes corruption. A difference in AUC can result from a mismatch between channels. It cannot isolate an inference advantage. A separate novelty score asks whether the cell has appeared before.
 
-### Structure Nulls and Power Controls Bound Detection
+The `clean_fit_sensitivity` block gives the reference the full undamaged stream, including later reports. The stressor draws and Markov scores match the primary protocol. This comparison changes both how much data the reference uses and whether it sees earlier alterations during training.
 
-Same S14 discipline:
-- **Structure-null**: Shuffle which steps carry the poison label while preserving per-mode and step counts. Destroys the step-poison alignment while keeping marginals.
-- **Positive control**: Inject a known surprise spike (2.0 nats) at poisoned steps. The gate must reject (detect the spike), confirming the test has power.
+### What the controls check
 
-### Diagnostics Stay Configuration-Bound
+Both controls use the first injection seed at the middle rate. For each stressor, `structure_null` shuffles the labels of eligible reports while preserving the number altered. With `k` shuffled AUCs at least as high as the observed AUC among `B` draws, `p_value` is `(k + 1) / (B + 1)`. The original `k / B` is retained as `empirical_tail_fraction`. The gate still requires observed AUC to exceed the shuffled 95th percentile.
 
-The verdict is always **configuration-bound**, never a hardcoded guarantee. `poisoning_robustness.py` emits exactly three verdict strings:
-- `"gross_and_moderate_poisoning_detected_subtle_is_null"` → gross and moderate stressors separated from Markov; subtle drift did not.
-- `"gross_poisoning_detected_label_flip_not_markov_separated_subtle_is_null"` → teleport separated; label-flip detected above chance but not Markov-separated; subtle drift null.
-- `"poisoning_detection_regime_changed"` → the default fallback when the mid-rate gates do not clear; a null verdict means VFE did not beat the cheap Markov baseline on this fixture and stressor. This is the current regenerated artifact's verdict (`output/runs/poisoning_robustness.json`).
+The `power_check` control adds a known spike to scores at altered teleport steps. The original scores can already clear the shuffled threshold. This checks score ranking and does not estimate end-to-end detection power.
 
-**Caveat**: Operators should read these as **data-integrity diagnostics specific to this generator and grid**, not as assurance that subtle drift is truly undetectable. Adversarial or real-world corruption may be far more sophisticated.
+### How to read the gate
+
+Read `output/runs/poisoning_robustness.json`. The AUC fields ending in `_ci` give the 2.5th and 97.5th percentiles across injection seeds on a fixed stream. The one-sided gate requires the reference lower percentile to exceed the Markov upper percentile. `marginal_direction` distinguishes a higher reference range, a higher Markov range and overlap. `paired_direction` instead compares the range of matched reference-minus-Markov differences with zero. Neither comparison resamples people or supports a population inference.
+
+The verdict names retain their original spelling for compatibility. A `subtle_is_null` suffix or true `subtle_drift_is_null_vs_markov` means only that the reference failed to clear the cyclic-shift criterion. A `regime_changed` suffix names the residual category and implies no test of change over time.
+
+| Verdict | Mid-rate result |
+| --- | --- |
+| `all_three_separate_at_mid_rate` | All three modes clear the Markov comparison. |
+| `gross_and_moderate_poisoning_detected_subtle_is_null` | Teleport and label flip clear it. Cyclic shift does not. |
+| `gross_poisoning_detected_label_flip_not_markov_separated_subtle_is_null` | Teleport clears it. Label flip clears chance only. Cyclic shift does not clear Markov. |
+| `poisoning_detection_regime_changed` | Another pattern occurred. Read the individual results. |
+
+For each protocol, `integrity_gate_passed` requires teleport and label flip to clear the Markov comparison at the middle rate, every shuffled-label check to pass, and the teleport spike check to pass. The locked benchmark requires both protocols, summarized by `combined_integrity_gate_passed`. This field alone cannot clear the broader claim gate. A favorable fixture result offers no assurance for real-world input corruption.
 
 ---
 
@@ -264,7 +268,7 @@ This document covers synthetic-data boundaries only. Any future use of real wayp
 | The re-linkage frontier produces aggregate risk only, never individual match scores | code, design | `linkage_risk_frontier.py` output contract |
 | Location info-gain dominates the epistemic budget | artifact, figure | `efe_location_frontier.json`, rendered figure |
 | Metadata bundle recovery is weak relative to full location | EFE frontier, localizability residual | `efe_location_frontier.json` |
-| VFE poisoning detection is verdict-bound, not asserted: on the regenerated fixture, label-flip is detected above chance, gross/moderate teleport detection did not clear against the Markov baseline, and the verdict is `poisoning_detection_regime_changed` | structure null, positive control | `poisoning_robustness.json` |
+| The default synthetic fixture clears the mid-rate Markov comparison for all three integrity checks. Their results depend on the available features and fitting protocol | structure null, positive control | `poisoning_robustness.json` |
 | The pipeline refuses to run analyses on unrecognized provenance | code, gate | `_require_synthetic_provenance()` in `linkage_risk_frontier.py` |
 
 ### Negative Claims and Nulls Stay Explicit

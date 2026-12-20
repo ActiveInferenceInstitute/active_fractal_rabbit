@@ -15,8 +15,8 @@ from ..publication import publish_files
 from ..region_replication import run_replications
 from ..region_trial import run_trial
 from .replay import CONFIG, ROOT, replay_fixture
+from .page import ASSETS, render_page
 
-ASSETS = Path(__file__).parent
 DEFAULT_OUTPUT = ROOT / "output" / "runs" / "explorer"
 MARKER = "manifest.json"
 SCHEMA = "rabbit-explorer/v1"
@@ -38,17 +38,7 @@ def _json(data: dict) -> str:
 
 
 def _render(data: dict) -> bytes:
-    def asset(name: str) -> str:
-        return (ASSETS / name).read_text(encoding="utf-8")
-
-    # Put JSON in a non-executable script element. Escape all HTML tag starts.
-    page = (
-        asset("index.html")
-        .replace("/*STYLE*/", asset("style.css"))
-        .replace("/*SCRIPT*/", asset("reader.js"))
-        .replace("/*DATA*/", _json(data).replace("<", r"\u003c"))
-    )
-    return page.encode()
+    return render_page("index.html", "reader.js", ("style.css",), data)
 
 
 def _csv(rows) -> bytes:

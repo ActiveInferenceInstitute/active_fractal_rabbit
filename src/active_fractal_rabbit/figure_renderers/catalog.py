@@ -310,10 +310,11 @@ def _captions(
         ),
         "anticipatory": (
             "Source anticipatory_analysis.json tests whether belief propagation fills sparse gaps better than persistence. "
-            "The left panel shows speed-conditioned off-diagonal transition mass; the middle panel reports gap-filling recovery skill "
-            "against the persistence null, and the right panel keeps the location-blind limit on its own scale. Positive bars would support gap filling beyond the "
-            "oracle previous-cell baseline, while negative bars are retained as bounded nulls. Speed is derived from "
-            "reports, and the result is a synthetic software measurement."
+            "Both filters observe displacement-derived speed. Only one also conditions its transitions on speed. "
+            "The left panel shows transition mass away from the current cell. The middle scores masked reports "
+            "against the last observed cell. On the right the filters see each traveller's initial location only. "
+            "All reports count there, with persistence using a base rate first and the true previous cell thereafter. "
+            "Positive Brier skill favors the filter and negative skill favors persistence."
         ),
         "efe_decomposition": (
             "Source active_sensing_analysis.json decomposes expected free energy into epistemic and pragmatic value. As "
@@ -372,10 +373,11 @@ def _captions(
             "from the primary fixture draw, identifying belief marginalization as the mechanism behind the gain."
         ),
         "sequence_baselines": (
-            "Source sequence_baseline_analysis.json implements the prequential baseline ladder before any stronger "
-            "performance language is allowed. Online base-rate, persistence, Markov, phase-conditioned, metadata-conditioned, "
-            "and return-boosted variants are scored on next-cell predictive loss before observing the current report. "
-            "pymdp must clear these transparent synthetic sequence nulls before the manuscript can claim predictive leadership."
+            "Source sequence_baseline_analysis.json shows prequential next-cell loss and skill relative to "
+            "the online base rate. Each traveller's first report is excluded. Phase and metadata variants use "
+            "current report fields, including displacement-derived speed for the metadata predictor. "
+            "The minimum describes this ladder only. The single-factor pymdp score covers a different "
+            "target and set of reports."
         ),
         "missingness_model": (
             "Source missingness_model_analysis.json models reporting cadence as its own synthetic process. Phase-conditioned "
@@ -408,10 +410,12 @@ def _captions(
             "factor. Synthetic software measurements, not empirical claims."
         ),
         "factorial_model_gate_matrix": (
-            "Source factorial_pymdp_analysis_fixture.json compares predictive loss for the transparent reference filter, "
-            "single-factor pymdp, factorial pymdp, switching-HMM, and particle/state-space baselines, with persistence "
-            "marked as a null. The performance gate reports whether the factorial lane leads; a non-leading verdict is "
-            "part of the synthetic result. Multi-factor interpretability does not establish state-of-the-art predictive performance."
+            "Source factorial_pymdp_analysis_fixture.json groups losses by prediction target. The factorial "
+            "report adds cell change and return status to the standard joint report. The switching-HMM "
+            "diagnostic uses online Markov counts and the particle/state-space diagnostic uses a fixed "
+            "mixture of Markov and persistence predictions. Both score spatial cells and use full-sample "
+            "base rates on initial reports. Each panel has its own scale. Comparing performance requires "
+            "the same target, information set and scored reports."
         ),
         "efe_location_frontier": (
             "Source efe_location_frontier.json prices location in the model's epistemic currency. The figure compares the "
@@ -426,10 +430,11 @@ def _captions(
             "linkage product or real-population claim."
         ),
         "poisoning_robustness": (
-            "Source poisoning_robustness.json tests VFE surprise as a defensive data-integrity monitor under crude "
-            "synthetic stressors. VFE is compared with a Markov-surprise baseline and structure-null plus positive-control "
-            "checks; separated corruptions and remaining nulls are reported by the generated verdict. This is robustness "
-            "triage, not a generalized assurance claim."
+            "Source poisoning_robustness.json compares reference surprise with a Markov-surprise baseline "
+            "on one synthetic fixture. Points show mean AUC in A and paired differences in B. Lines through points "
+            "span the central 95% of perturbation seeds. Only the full clean fit uses future reports. "
+            "C shows the first seed's shuffled-label structure-null threshold. The positive control adds two "
+            "nats to known teleport positives to check score ranking only."
         ),
         "privacy_frontier": (
             "Source privacy_frontier_analysis.json quantifies what minimization buys back on the synthetic trace. Unicity "
@@ -461,25 +466,27 @@ def _captions(
             "clearance and the Holm-adjusted familywise failure from multiplicity_ledger.json."
         ),
         "fair_inference": (
-            "Source fair_inference.json scores an oracle-stripped ladder in which every predictor learns the same transition "
-            "from the same observed cells. The left panel ranks oracle, hard argmax, soft marginalization, return-boosted "
-            "soft prediction, and recursive active inference with bootstrap whiskers. The right panel traces recursion's "
-            "incremental advantage as emission noise rises. Most of the gain comes from soft marginalization; recursion adds "
-            "value conditionally as the observation channel degrades."
+            "Source fair_inference.json compares predictors that learn transitions from the same observed cells. "
+            "The bars show mean next-cell loss with bootstrap intervals and signed differences from the oracle. "
+            "The curve subtracts recursive AIF loss from soft Markov loss without a return boost, isolating the "
+            "change from soft marginalization to recursive belief updating. Positive gaps favor recursion. "
+            "The smoothing sweep varies emission and transition pseudocounts together while the observed cells stay fixed."
         ),
         "fair_power_regime": (
-            "Source power_analysis.json maps active inference minus return-boosted soft Markov across traveller count and "
-            "observation noise on deterministic synthetic streams. Color reports signed advantage in nats. Solid rings mark "
-            "traveller-clustered interval separation when enough holdout clusters exist; dashed rings mark cross-seed sign "
-            "stability where within-draw intervals are underpowered. The map shows large small-sample margins, vanishing "
-            "clean-emission margins at scale, and renewed advantage as observation noise rises."
+            "Source power_analysis.json compares return-boosted predictors on synthetic streams across traveller counts "
+            "and smoothing levels. Each cell shows mean soft Markov loss minus recursive AIF loss in nats. "
+            "Positive values favor recursive AIF. Within each draw and traveller count, smoothing varies emission "
+            "and transition pseudocounts together while the observed cells stay fixed. Rings mark cells where the "
+            "traveller-clustered interval lies above zero in every draw. Solid rings require at least four holdout "
+            "travellers per draw. Dashed rings indicate too few clusters for a precise interval. The line separates "
+            "ringed cells from the others."
         ),
         "multiplicity_ledger": (
             "Source multiplicity_ledger.json enumerates every synthetic AIF-versus-fair directional comparison with a one-sided "
-            "clustered-bootstrap p-value. Each dumbbell joins the raw and Holm-adjusted p-values on a log axis against alpha; "
-            "markers identify rows whose raw p-value and clustered interval both clear. The annotation reports family size, "
-            "uncorrected clearers, Holm and Benjamini-Hochberg survivors, the best adjusted p-value, and the separate "
-            "partial-observability Bonferroni sign-test bound."
+            "clustered-bootstrap p-value. Each pair joins the uncorrected and Holm-adjusted p-values on a log scale. "
+            "Pairs are sorted by raw p within each lettered group. Individual counts use the source interval gate. "
+            "Holm and Benjamini-Hochberg (BH) corrections use the complete family. Diagnostic results remain separate "
+            "from canonical comparisons in the count table."
         ),
         "confound_taxonomy": (
             "Source confound_taxonomy.json maps every apparent active-inference advantage this synthetic benchmark raised and then "
@@ -645,8 +652,8 @@ def _caption_contracts(
             "a behavioral circadian claim",
         ),
         "sequence_baselines": (
-            "the prequential baseline ladder required before performance language",
-            "pymdp predictive leadership until the gate is cleared",
+            "next-cell losses for the prequential baseline ladder",
+            "pymdp predictive leadership or comparisons with joint report losses",
         ),
         "missingness_model": (
             "reporting-process structure against pooled and permuted nulls",
@@ -669,8 +676,8 @@ def _caption_contracts(
             "empirical latent-mode validation",
         ),
         "factorial_model_gate_matrix": (
-            "performance-gate comparison between factorial, single-factor, and sequence baselines",
-            "state-of-the-art predictive performance when the gate is non-leading",
+            "synthetic loss diagnostics grouped by prediction target",
+            "a ranking across different targets or state-of-the-art predictive performance",
         ),
         "efe_location_frontier": (
             "the epistemic value and positive-control boundary for location minimization",
@@ -681,7 +688,7 @@ def _caption_contracts(
             "per-person linkage, tasking, or real-population inference",
         ),
         "poisoning_robustness": (
-            "defensive VFE-integrity triage under crude synthetic corruptions",
+            "defensive comparison of surprise scores under synthetic corruptions",
             "generalized robustness assurance",
         ),
         "privacy_frontier": (
@@ -701,16 +708,16 @@ def _caption_contracts(
             "global SOTA, external simulator SOTA, empirical transfer, operational readiness, or real-mobility validation",
         ),
         "fair_inference": (
-            "a fair, transition-source-matched comparison of how much latent-cell inference helps, decomposed into soft marginalization and recursion",
-            "a state-of-the-art claim, an oracle-access result, or real-mobility validity",
+            "a matched comparison of soft marginalization and recursion under joint smoothing",
+            "a state-of-the-art claim, an oracle-access result, a test of injected observation errors, or real-mobility validity",
         ),
         "partial_observability": (
             "a fair-by-construction isolation of the genuine partial-observability regime where belief marginalization beats committing to a point estimate under a known noisy emission, zero at zero noise and growing monotonically with it",
             "active-inference-specific superiority, a state-of-the-art claim, an advantage under full observability, or real-mobility validity",
         ),
         "fair_power_regime": (
-            "a clustered-bootstrap regime map showing the fair AIF advantage is large with few travellers, vanishes at scale under a clean emission, and re-emerges under observation noise",
-            "a blanket state-of-the-art claim, an oracle-access result, or real-mobility validity",
+            "a traveller-clustered comparison of how the loss gap varies with sample size and joint smoothing",
+            "a blanket state-of-the-art claim, a test of injected observation errors, or real-mobility validity",
         ),
         "multiplicity_ledger": (
             "a multiplicity audit reporting how many directional comparisons survive Holm and Benjamini-Hochberg correction across the deterministically enumerated family",

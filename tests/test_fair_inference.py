@@ -73,17 +73,18 @@ def test_return_boosted_soft_is_a_strong_fair_competitor() -> None:
     assert L["aif_wins_at_matched_features"] is True
 
 
-def test_recursion_advantage_grows_with_observation_noise() -> None:
-    """Honest crossover finding (fair matched-source comparator): recursive belief is
-    small or negative when observations are clean and grows as the channel gets
-    noisier — it earns its keep specifically under observation noise."""
+def test_recursion_advantage_changes_with_fitted_smoothing() -> None:
+    """The reported cells remain fixed while both sets of counts are smoothed."""
     seq = _sequence()
+    before = seq.spatial_states.copy()
     s = emission_noise_sweep(seq, smoothing_levels=(0.05, 0.5, 2.0))
+    assert (seq.spatial_states == before).all()
+    assert s["sweep_axis"] == "model_smoothing" and not s["observations_perturbed"]
     assert s["recursion_advantage_grows_with_noise"] is True
     assert s["recursion_negative_at_lowest_noise"] is True
     assert s["magnitude_is_seed_sensitive"] is True
     adv = [p["aif_advantage_over_soft"] for p in s["points"]]
-    assert adv[-1] > adv[0]  # grows from clean -> noisy
+    assert adv[-1] > adv[0]  # increases between the low and high smoothing settings
 
 
 def test_writer_emits_artifact(tmp_path) -> None:

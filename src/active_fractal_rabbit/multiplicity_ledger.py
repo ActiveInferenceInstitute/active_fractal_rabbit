@@ -495,6 +495,23 @@ def _partial_observability_entry(
     }
 
 
+def comparison_group_counts(rows: list[dict]) -> dict[str, dict[str, int]]:
+    """Count decisions after adjustment over the whole family, never per group."""
+    groups = {}
+    for row in rows:
+        name = str(row.get("family", "unclassified"))
+        counts = groups.setdefault(
+            name, dict(comparisons=0, individual=0, holm=0, bh=0)
+        )
+        counts["comparisons"] += 1
+        counts["individual"] += int(
+            bool(row.get("individually_clears", row.get("uncorrected_significant")))
+        )
+        counts["holm"] += int(bool(row.get("holm_survives")))
+        counts["bh"] += int(bool(row.get("bh_survives")))
+    return groups
+
+
 def build_multiplicity_ledger(
     project_root: str | Path,
     *,
@@ -577,6 +594,7 @@ def build_multiplicity_ledger(
             )
 
     family_size = len(comparisons)
+    groups = comparison_group_counts(rows)
     n_individually_clearing = sum(1 for r in rows if r["individually_clears"])
     n_uncorrected_significant = sum(1 for r in rows if r["uncorrected_significant"])
     n_holm_survivors = sum(1 for r in rows if r["holm_survives"])
@@ -702,6 +720,15 @@ def build_multiplicity_ledger(
         },
         "headline": headline,
         "comparisons": rows,
+        "group_counts": groups,
+        "primary_individual": sum(
+            groups.get(name, {}).get("individual", 0)
+            for name in ("aif_regime", "sota_lane")
+        ),
+        "diagnostic_holm": sum(
+            groups.get(name, {}).get("holm", 0)
+            for name in ("aif_regime_diagnostic", "sota_diagnostic")
+        ),
         "partial_observability_positive": partial_obs,
         "verdict": verdict,
         "boundary": (

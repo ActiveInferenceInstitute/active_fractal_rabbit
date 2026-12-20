@@ -15,6 +15,8 @@ from pathlib import Path
 from typing import Any
 
 from .config import load_config
+from .fractalrabbit import file_sha256
+from .robustness import VarianceGeneration
 from .privacy_utility_frontier import (
     DEFAULT_GRID_REGIMES,
     DEFAULT_SHUFFLE_SEED,
@@ -30,12 +32,31 @@ def privacy_utility_frontier_repeats(
     config_path: str | Path,
     *,
     project_root: str | Path | None = None,
-    realization_count: int = DEFAULT_REQUIRED_REALIZATIONS,
+    realization_count: int | None = None,
+    generation: VarianceGeneration | None = None,
     grid_regimes: tuple[int, ...] = DEFAULT_GRID_REGIMES,
     n_shuffle: int = DEFAULT_SHUFFLE_TRIALS,
     shuffle_seed: int = DEFAULT_SHUFFLE_SEED,
 ) -> dict[str, Any]:
-    """Return a repeated-draw audit payload for the privacy-utility frontier."""
+    """Audit current producer results or discover files for a standalone rerun.
+
+    Supplying a generation disables directory discovery even for missing draws.
+    The standalone default remains the historical ten-realization audit.
+    """
+
+    if generation is not None:
+        if (
+            realization_count is not None
+            and realization_count != generation.n_realizations
+        ):
+            raise ValueError(
+                "realization_count disagrees with current variance generation"
+            )
+        realization_count = generation.n_realizations
+    elif realization_count is None:
+        realization_count = DEFAULT_REQUIRED_REALIZATIONS
+    if type(realization_count) is not int or realization_count < 1:
+        raise ValueError("realization_count must be a positive integer")
 
     cfg_path = Path(config_path)
     root = (
@@ -60,34 +81,57 @@ def privacy_utility_frontier_repeats(
         )
     ]
 
-    for idx in range(1, int(realization_count) + 1):
-        observations = (
-            root
-            / "output"
-            / "runs"
-            / f"variance_realization_{idx}"
-            / "observations.csv"
-        )
-        if observations.is_file():
-            rows.append(
-                _completed_row(
-                    f"variance_realization_{idx}",
-                    observations,
-                    config_path=cfg_abs,
-                    grid_regimes=grid_regimes,
-                    n_shuffle=n_shuffle,
-                    shuffle_seed=shuffle_seed + idx,
-                )
-            )
+    for idx in range(1, realization_count + 1):
+        name = f"variance_realization_{idx}"
+        if generation is None:
+            path = root / "output" / "runs" / name / "observations.csv"
+            expected = None
         else:
-            rows.append(
-                {
-                    "realization_id": f"variance_realization_{idx}",
-                    "status": "unavailable",
-                    "source": str(observations.relative_to(root)),
-                    "reason": "missing variance realization observations.csv",
-                }
+            path, expected = generation.sources.get(name, (None, None))
+
+        reason = None
+        if path is None:
+            reason = "not returned by the current variance generation"
+        elif not path.is_file():
+            reason = "missing variance realization observations.csv"
+        elif generation is not None and (
+            path.is_symlink() or file_sha256(path) != expected
+        ):
+            reason = "observations changed since variance generation"
+        elif (
+            generation is not None
+            and generation.execution == "fixture"
+            and (expected != rows[0]["content_sha256"])
+        ):
+            reason = "fixture rerun differs from the configured canonical fixture"
+        else:
+            row = _completed_row(
+                name,
+                path,
+                config_path=cfg_abs,
+                grid_regimes=grid_regimes,
+                n_shuffle=n_shuffle,
+                shuffle_seed=shuffle_seed + idx,
             )
+            if generation is None or (
+                not path.is_symlink() and row["content_sha256"] == expected
+            ):
+                rows.append(row)
+                continue
+            reason = "observations changed during the repeat audit"
+
+        rows.append(
+            {
+                "realization_id": name,
+                "status": "unavailable",
+                "source": str(
+                    path.relative_to(root) if path.is_relative_to(root) else path
+                )
+                if path is not None
+                else None,
+                "reason": reason,
+            }
+        )
 
     completed = [row for row in rows if row.get("status") == "completed"]
     unavailable = [row for row in rows if row.get("status") != "completed"]
@@ -137,7 +181,12 @@ def privacy_utility_frontier_repeats(
             if canonical_path.is_relative_to(root)
             else canonical_path
         ),
-        "required_realization_count": int(realization_count),
+        "input_mode": "current_generation"
+        if generation is not None
+        else "standalone_discovery",
+        "generation_id": generation.generation_id if generation is not None else None,
+        "execution": generation.execution if generation is not None else None,
+        "required_realization_count": realization_count,
         "completed_count": len(completed),
         "unavailable_count": len(unavailable),
         "all_required_completed": all_required_completed,
@@ -172,10 +221,17 @@ def run_and_write_privacy_utility_repeats(
     out_path: str | Path,
     *,
     project_root: str | Path | None = None,
+    realization_count: int | None = None,
+    generation: VarianceGeneration | None = None,
 ) -> Path:
     """Write ``privacy_utility_frontier_repeats.json``."""
 
-    payload = privacy_utility_frontier_repeats(config_path, project_root=project_root)
+    payload = privacy_utility_frontier_repeats(
+        config_path,
+        project_root=project_root,
+        realization_count=realization_count,
+        generation=generation,
+    )
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
@@ -200,11 +256,14 @@ def _completed_row(
         n_shuffle=n_shuffle,
         shuffle_seed=shuffle_seed,
     )
+    if Path(payload["source"]) != observations_path:
+        raise ValueError(f"unexpected fallback source while auditing {realization_id}")
     return {
         "realization_id": realization_id,
         "status": "completed",
         "source": str(observations_path),
         "content_md5": _content_md5(observations_path),
+        "content_sha256": file_sha256(observations_path),
         "graceful_degradation_tradeoff": bool(
             payload.get("graceful_degradation_tradeoff")
         ),

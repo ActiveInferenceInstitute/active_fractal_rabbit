@@ -17,7 +17,7 @@ $$
 = H(s_i \mid s_{i-1}) - H(s_i \mid s_{i-1}, r_i)
 $$ {#eq:return-entropy}
 
-clears the predeclared artifact gate. Otherwise the result remains an explicit null rather than a hidden negative result. Cross-realization robustness uses empirical bands over repeated synthetic-generator realizations:
+meets its threshold and the persistence Brier loss exceeds the numerical floor (`output/runs/return_structure_analysis.json`). The candidate's clipped Brier improvement over persistence is a separate descriptive measure ([@fig:return-structure]). We summarize variation across synthetic realizations with empirical bands.
 
 $$
 \mathcal{B}_\alpha(z)
@@ -48,7 +48,7 @@ $$ {#eq:privacy-frontier}
 
 The set-valued signature is intentional: it discards multiplicity and ordering to make a coarse oversight proxy, not a full reconstruction attack, k-anonymity mechanism, differential-privacy mechanism, or formal privacy proof [@sweeney2002kanonymity; @dwork2006differential_privacy; @buchholz2024trajectory_privacy_sok]. If a later analysis prices repeated visits, ordered routines, or temporal sequence alignment, $\Gamma_a(M)$ must become a multiset or sequence and the corresponding frontier must be regenerated.
 
-The hardened anomaly probe compares pymdp-style surprise with a fair online Markov-surprise baseline:
+The hardened anomaly probe in [@fig:hardened-anomaly-detection] compares reference surprise with an online Markov baseline that uses only cells, with the following forecast score
 
 $$
 \mathcal{S}_i^\mathrm{Markov}
@@ -65,6 +65,6 @@ where $k$ is the token, $p_k$ the source artifact path, $\eta_k$ the JSON key pa
 
 ## pymdp Adds Interpretability Without Predictive Leadership {#sec:pymdp-performance-interpretability}
 
-The same `A`, `B`, `C`, and `D` arrays are also consumed by the actual pinned `pymdp` agent. The benchmark matrix reports `{{PYMDP_SOTA_STATUS}}` for state-of-the-art performance and `{{PYMDP_INTERPRETABILITY_STATUS}}` for diagnostic value — a distinction that is load-bearing. `pymdp` currently helps by exposing variational free energy, policy posteriors, and expected-free-energy terms in a common active-inference grammar; reaching performance leadership would require clearing the sequence-baseline gate in [@sec:results-sequence-reporting-gates] and the broader roadmap gates in [@sec:roadmap-sota-gates], not just replacing the transparent reference filter with the library agent.
+The pinned single-factor `pymdp` agent consumes the same `A`, `B`, `C` and `D` arrays as the reference filter. The benchmark matrix reports performance status `{{PYMDP_SOTA_STATUS}}` and diagnostic status `{{PYMDP_INTERPRETABILITY_STATUS}}`. The agent exposes variational free energy, policy posteriors and expected free energy under this model ([@fig:pymdp-diagnostics]). A comparison with the next-cell predictors in [@sec:results-sequence-reporting-gates] would require the same scored target, observation history and evaluation rows. The factorial state checks and policy counts are reported separately in [@sec:factorial-pymdp-latent-modes]. The promotion criteria in [@sec:roadmap-sota-gates] concern matched comparisons.
 
 When `model.engine` is `both`, the pipeline constructs a batched JAX `Agent` from the tensors above and runs a sequential perception-action loop: variational state inference under the current empirical prior, policy inference returning the policy posterior and expected free energy, deterministic action selection, and an empirical-prior update through the selected control's transition slice [@heins2022pymdp; @pymdp2026docs; @pymdp2026jaxmigration]. Two comparisons are emitted. First, a matched-prior validation: at every step the pymdp variational posterior is compared against the exact Bayes posterior computed from the same prior and tensors; on the default run the maximum absolute difference is {{PYMDP_EXACT_INFERENCE_DELTA}}, which validates the inference implementations against each other. Second, a closed-loop comparison: the full trajectories diverge (maximum absolute posterior difference {{PYMDP_LOOP_POSTERIOR_DELTA}} on this run) through policy-induced prior divergence — differing action-selection criteria (expected free energy versus the preference-cross-entropy proxy score of [@eq:policy-proxy]) select different controls, which propagate different empirical priors, so subsequent posteriors legitimately differ. Because the posteriors agree under matched priors at every step, the closed-loop divergence is fully explained by differing action sequences rather than any latent inference discrepancy. Its magnitude is trajectory-specific, not a stable property of the implementations. Both traces are emitted side by side in `output/runs/default/pymdp_trace.csv` and `output/runs/default/policy_trace.csv`. The pymdp trace additionally records, per timestep, the agent's own variational free energy (the final fixed-point iterate returned by `infer_states`), the wall-clock step runtime, the policy posterior, and the expected free energy of every policy, so the full diagnostic surface of the pinned library is a run artifact rather than an internal quantity.

@@ -268,10 +268,11 @@ def _sequence_baselines(
         axes[1].set_yticks(pos)
         axes[1].set_yticklabels(labels, fontsize=TICK_FONT_SIZE)
         axes[1].set_xlabel("skill vs online base-rate")
-        gate = str(summary.get("pymdp_performance_gate", "sequence gate")).replace(
-            "_", " "
+        axes[1].set_title(
+            "Next-cell skill relative to the online base rate",
+            loc="left",
+            fontsize=PANEL_HEADING_FONT_SIZE,
         )
-        axes[1].set_title(gate, loc="left", fontsize=PANEL_HEADING_FONT_SIZE)
         for y, value in zip(pos, skills, strict=True):
             axes[1].text(
                 value,
@@ -307,29 +308,25 @@ def _sequence_baselines(
 def _fair_inference(
     summary: dict[str, object], path: Path, palette: dict[str, str]
 ) -> None:
-    """Two panels: (left) the oracle-stripped predictor ladder with CI whiskers, and
-    (right) the recursion-advantage-vs-observation-noise crossover. Shows that soft
-    marginalization carries most of the inference gain and recursion helps only as the
-    channel degrades — honestly, not as a SOTA claim."""
-
+    """Compare matched-source predictors and the effect of joint smoothing."""
     ladder = (
         summary.get("ladder", {}) if isinstance(summary.get("ladder"), dict) else {}
     )
     losses = ladder.get("losses", {}) if isinstance(ladder.get("losses"), dict) else {}
     ci = ladder.get("ci", {}) if isinstance(ladder.get("ci"), dict) else {}
-    noise = (
+    sweep = (
         summary.get("noise_sweep", {})
         if isinstance(summary.get("noise_sweep"), dict)
         else {}
     )
-    points = noise.get("points", []) if isinstance(noise.get("points"), list) else []
+    points = sweep.get("points", []) if isinstance(sweep.get("points"), list) else []
 
-    fig, axes = plt.subplots(1, 2, figsize=(12.8, 5.1), gridspec_kw={"wspace": 0.42})
+    fig, axes = plt.subplots(1, 2, figsize=(14.0, 5.8), gridspec_kw={"wspace": 0.42})
     order = [
-        ("oracle", "oracle (handed true cell)", palette.get("gray", "#999999")),
+        ("oracle", "oracle (known cell)", palette.get("gray", "#999999")),
         ("hard_handicapped", "hard argmax", palette.get("red", "#D55E00")),
-        ("soft_handicapped", "soft marginalized", palette.get("blue", "#0072B2")),
-        ("soft_plus_return_boost", "soft + return-boost", "#56B4E9"),
+        ("soft_handicapped", "soft Markov", palette.get("blue", "#0072B2")),
+        ("soft_plus_return_boost", "soft + return boost", "#56B4E9"),
         ("honest_aif", "recursive AIF", palette.get("green", "#009E73")),
         ("honest_aif_plus_boost", "recursive AIF + boost", "#1B7837"),
     ]
@@ -363,12 +360,13 @@ def _fair_inference(
         )
         axes[0].set_yticks(ypos)
         axes[0].set_yticklabels([lab for _, lab, _ in present], fontsize=TICK_FONT_SIZE)
-        # Extra headroom (F6-15) so the "+x.xx vs oracle" delta labels stay inside
-        # this panel instead of crossing into the right panel's rotated y-label.
-        axes[0].set_xlim(0, max(vals.max() * 1.72, 1.0))
-        axes[0].set_xlabel("mean next-cell loss (nats), lower is better")
+        # Position every delta beyond the upper confidence limit.
+        axes[0].set_xlim(0, max(hi.max() * 1.32, 1.0))
+        axes[0].set_xlabel("Mean loss (nats, lower is better)")
         axes[0].set_title(
-            "Fair ladder: same transition", loc="left", fontsize=SMALL_LABEL_FONT_SIZE
+            "Loss and difference from oracle",
+            loc="left",
+            fontsize=SMALL_LABEL_FONT_SIZE,
         )
         if "oracle" in losses:
             oracle_loss = float(losses["oracle"])
@@ -378,24 +376,16 @@ def _fair_inference(
                 linestyle=":",
                 linewidth=1.1,
             )
-            axes[0].annotate(
-                "oracle ceiling",
-                xy=(oracle_loss, float(ypos.max()) + 0.22),
-                xytext=(6, 0),
-                textcoords="offset points",
-                ha="left",
-                va="center",
-                fontsize=SMALL_LABEL_FONT_SIZE,
-                color=palette.get("gray", "#595959"),
-            )
-            for yi, value, (key, _, _) in zip(ypos, vals, present):
+            for yi, value, upper, (key, _, _) in zip(
+                ypos, vals, hi, present, strict=True
+            ):
                 if key == "oracle":
                     continue
-                gap = float(value - oracle_loss)
-                axes[0].text(
-                    float(value) + max(vals.max() * 0.015, 0.01),
-                    yi,
-                    f"+{gap:.2f} vs oracle",
+                axes[0].annotate(
+                    f"{value - oracle_loss:+.2f}",
+                    xy=(upper, yi),
+                    xytext=(7, 0),
+                    textcoords="offset points",
                     ha="left",
                     va="center",
                     fontsize=ANNOTATION_FONT_SIZE,
@@ -422,81 +412,37 @@ def _fair_inference(
         axes[1].plot(
             sm, adv, marker="o", color=palette.get("green", "#009E73"), linewidth=1.8
         )
-        axes[1].fill_between(
-            sm,
-            0.0,
-            adv,
-            where=[a > 0 for a in adv],
-            color=palette.get("green", "#009E73"),
-            alpha=0.18,
-        )
-        _direct_line_label(
-            axes[1],
-            float(sm[-1]),
-            float(adv[-1]),
-            "recursive belief helps under noise",
-            palette.get("green", "#009E73"),
-        )
-        crossover = None
-        for left_idx in range(len(sm) - 1):
-            x0, x1 = float(sm[left_idx]), float(sm[left_idx + 1])
-            y0, y1 = float(adv[left_idx]), float(adv[left_idx + 1])
-            if y0 == 0.0:
-                crossover = x0
-                break
-            if y0 * y1 < 0.0:
-                crossover = x0 + (0.0 - y0) * (x1 - x0) / (y1 - y0)
-                break
-        if crossover is not None and np.isfinite(crossover):
-            axes[1].axvline(
-                float(crossover),
-                color=palette.get("gray", "#999999"),
-                linestyle=":",
-                linewidth=1.1,
-            )
+        # Only the sampled pseudocounts were evaluated. The connecting
+        # segments do not establish a crossover threshold.
+        if min(sm) > 0:
+            axes[1].set_xscale("log")
+        axes[1].set_xticks(sm, [f"{value:g}" for value in sm])
+        axes[1].minorticks_off()
+        axes[1].margins(x=0.13, y=0.20)
+        for x, gap in zip(sm, adv, strict=True):
+            interior = min(sm) < x < max(sm)
             axes[1].annotate(
-                f"crossover ≈ {float(crossover):.2f}\nrecursion starts paying around here",
-                xy=(float(crossover), 0.0),
-                xytext=(10, 28),
+                f"{gap:+.3f}",
+                xy=(x, gap),
+                xytext=(-4 if interior else 0, 9 if gap >= 0 else -9),
                 textcoords="offset points",
-                arrowprops={
-                    "arrowstyle": "->",
-                    "color": palette.get("gray", "#777777"),
-                    "lw": 0.9,
-                },
-                ha="left",
-                va="bottom",
+                ha="right" if interior else "center",
+                va="bottom" if gap >= 0 else "top",
                 fontsize=SMALL_LABEL_FONT_SIZE,
-                color="#333333",
-                bbox={
-                    "facecolor": "white",
-                    "edgecolor": "none",
-                    "alpha": 0.78,
-                    "pad": 2.0,
-                },
+                color="#1D1D1D",
             )
-        axes[1].set_xscale("log")
-        axes[1].set_xlabel("emission smoothing (observation noise →)")
-        axes[1].set_ylabel("AIF advantage\n(nats)")
+        axes[1].set_xlabel("Shared smoothing pseudocount")
+        axes[1].set_ylabel("Loss gap (nats)")
         axes[1].set_title(
-            "Recursion helps only under noise",
+            "Soft Markov loss − recursive AIF loss",
             loc="left",
             fontsize=SMALL_LABEL_FONT_SIZE,
-        )
-        _ymin, _ymax = axes[1].get_ylim()
-        axes[1].annotate(
-            "recursion hurts\nwhen obs are clean",
-            xy=(0.06, 0.08),
-            xycoords="axes fraction",
-            fontsize=SMALL_LABEL_FONT_SIZE,
-            color="#333333",
-            bbox={"facecolor": "white", "edgecolor": "none", "alpha": 0.70, "pad": 2.0},
         )
     else:
         axes[1].text(
             0.5,
             0.5,
-            "noise sweep unavailable",
+            "smoothing sweep unavailable",
             ha="center",
             va="center",
             transform=axes[1].transAxes,
@@ -505,14 +451,20 @@ def _fair_inference(
         axes[1].set_yticks([])
 
     fig.suptitle(
-        "Inferring the latent cell: soft marginalization dominates; recursion is noise-conditional\n"
-        "Neither beats the oracle-fed baseline (fair-frontier result, not a SOTA claim)",
+        "Next-cell prediction on the same observed cells",
         x=0.02,
-        y=0.97,
+        y=0.99,
         ha="left",
-        fontsize=SMALL_LABEL_FONT_SIZE,
+        fontsize=CANVAS_TITLE_FONT_SIZE,
     )
-    fig.subplots_adjust(left=0.18, right=0.95, bottom=0.16, top=0.82, wspace=0.42)
+    fig.text(
+        0.02,
+        0.86,
+        "The sweep varies the emission and transition pseudocounts together. Positive gaps favor recursive AIF.",
+        fontsize=SMALL_LABEL_FONT_SIZE,
+        color="#475467",
+    )
+    fig.subplots_adjust(left=0.20, right=0.98, bottom=0.17, top=0.74, wspace=0.36)
     fig.savefig(path)
     plt.close(fig)
 
@@ -520,11 +472,7 @@ def _fair_inference(
 def _fair_power_regime(
     summary: dict[str, object], path: Path, palette: dict[str, str]
 ) -> None:
-    """Heatmap of the traveller-clustered AIF advantage over a return-boosted soft Markov
-    across traveller count (x) and observation noise (y). Red = recursive belief better,
-    blue = soft better; a green ring marks cells where the clustered CI separates from zero. Shows
-    the advantage is regime-bound: it vanishes at scale under a clean emission but re-emerges
-    under observation noise."""
+    """Compare return-boosted models as sample size and joint smoothing vary."""
 
     from matplotlib.colors import TwoSlopeNorm
 
@@ -540,10 +488,10 @@ def _fair_power_regime(
         else []
     )
 
-    fig, ax = plt.subplots(figsize=(9.6, 6.6))
+    fig, ax = plt.subplots(figsize=(10.8, 7.8))
     if cells and counts and smooths:
         counts = sorted({int(c) for c in counts})
-        smooths = sorted({float(s) for s in smooths}, reverse=True)  # noisy at top
+        smooths = sorted({float(s) for s in smooths}, reverse=True)
         lut = {(int(c["traveller_count"]), float(c["smoothing"])): c for c in cells}
         adv = np.full((len(smooths), len(counts)), np.nan)
         for i, sm in enumerate(smooths):
@@ -555,9 +503,7 @@ def _fair_power_regime(
         norm = TwoSlopeNorm(vmin=-lim, vcenter=0.0, vmax=lim)
         im = ax.imshow(adv, cmap=DIVERGING_CMAP, norm=norm, aspect="auto")
         cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)
-        cbar.set_label(
-            "AIF advantage (nats):  + = better", fontsize=SMALL_LABEL_FONT_SIZE
-        )
+        cbar.set_label("Loss gap (nats)", fontsize=SMALL_LABEL_FONT_SIZE)
         for i, sm in enumerate(smooths):
             for j, nt in enumerate(counts):
                 cell = lut.get((nt, sm))
@@ -571,7 +517,7 @@ def _fair_power_regime(
                     ha="center",
                     va="center",
                     fontsize=TICK_FONT_SIZE,
-                    color="#111111",
+                    color="white" if abs(adv[i, j]) > 0.65 * lim else "#111111",
                 )
                 if wins:  # ring marks a seed-robust win across generator draws
                     # A solid ring is interval-backed (the clustered CI separates
@@ -598,7 +544,10 @@ def _fair_power_regime(
             ],
             dtype=float,
         )
-        if np.any(win_grid) and np.any(win_grid == 0.0):
+        show_boundary = (
+            min(win_grid.shape) > 1 and np.any(win_grid) and np.any(win_grid == 0.0)
+        )
+        if show_boundary:
             ax.contour(
                 np.arange(len(counts)),
                 np.arange(len(smooths)),
@@ -607,72 +556,67 @@ def _fair_power_regime(
                 colors=[palette.get("gray", "#595959")],
                 linewidths=2.0,
             )
-        mechanism_lines = []
-        if bool(summary.get("aif_advantage_vanishes_at_scale_clean")):
-            mechanism_lines.append(
-                "more travellers -> point estimates catch up on clean data"
-            )
-        if bool(summary.get("noise_restores_advantage_at_scale")):
-            mechanism_lines.append("noise keeps marginalization valuable at scale")
         ax.set_xticks(
             range(len(counts)), [str(c) for c in counts], fontsize=TICK_FONT_SIZE
         )
         ax.set_yticks(
             range(len(smooths)), [f"{s:.2f}" for s in smooths], fontsize=TICK_FONT_SIZE
         )
-        ax.set_xlabel("number of travellers (fixed cell grid →)")
-        ax.set_ylabel("emission smoothing (noise ↑)")
-        title = "Regime-bound AIF advantage over boosted soft Markov"
-        if mechanism_lines:
-            title += "\nclean scale catches up;\nnoise keeps marginalization valuable"
+        ax.set_xlabel("Travellers on a fixed cell grid")
+        ax.set_ylabel("Shared smoothing pseudocount")
         ax.set_title(
-            title,
+            "Soft Markov loss − recursive AIF loss, both with a return boost",
             loc="left",
             fontsize=SMALL_LABEL_FONT_SIZE,
             fontweight="bold",
             pad=14,
         )
+        fig.suptitle(
+            "Next-cell loss across sample sizes and smoothing levels",
+            x=0.02,
+            y=0.99,
+            ha="left",
+            fontsize=CANVAS_TITLE_FONT_SIZE,
+        )
+        fig.text(
+            0.02,
+            0.91,
+            "Emission and transition smoothing vary together. Positive gaps favor recursive AIF.",
+            fontsize=SMALL_LABEL_FONT_SIZE,
+            color="#475467",
+        )
         ring_handles = [
             Line2D(
                 [0],
                 [0],
-                marker="o",
-                color="none",
-                linestyle="none",
-                markeredgecolor="#1B7837",
-                markerfacecolor="none",
-                markeredgewidth=2.0,
-                markersize=13,
-                label="solid ring: clustered CI separates from zero in every draw (adequate cluster count)",
+                color="#1B7837",
+                linewidth=2.2,
+                linestyle="solid",
+                label="Solid ring   Clustered interval above zero in every draw",
             ),
             Line2D(
                 [0],
                 [0],
-                marker="o",
-                color="none",
-                linestyle="none",
-                markeredgecolor="#1B7837",
-                markerfacecolor="none",
-                markeredgewidth=2.0,
-                markersize=13,
-                fillstyle="none",
-                label="dashed ring: sign-unanimous across draws; cluster count too small for interval reading",
+                color="#1B7837",
+                linewidth=2.2,
+                linestyle=(0, (2, 1.5)),
+                label="Dashed ring   Positive in every draw, too few clusters for precision",
             ),
         ]
-        if np.any(win_grid) and np.any(win_grid == 0.0):
+        if show_boundary:
             ring_handles.append(
                 Line2D(
                     [0],
                     [0],
                     color=palette.get("gray", "#595959"),
                     linewidth=2.0,
-                    label="gray line: boundary of the seed-robust-win region",
+                    label="Boundary of the ringed cells",
                 )
             )
         ax.legend(
             handles=ring_handles,
             loc="upper center",
-            bbox_to_anchor=(0.50, -0.13),
+            bbox_to_anchor=(0.52, -0.18),
             fontsize=LEGEND_FONT_SIZE,
             framealpha=0.88,
             ncol=1,
@@ -689,6 +633,6 @@ def _fair_power_regime(
         ax.set_xticks([])
         ax.set_yticks([])
 
-    fig.tight_layout(rect=(0, 0.06, 1, 1))
+    fig.subplots_adjust(left=0.14, right=0.95, bottom=0.31, top=0.80)
     fig.savefig(path, bbox_inches="tight")
     plt.close(fig)

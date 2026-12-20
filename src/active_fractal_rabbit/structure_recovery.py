@@ -177,6 +177,9 @@ def cross_generator_structure_robustness(
     )
     return {
         "n_draws": len(generator_seeds),
+        "beats_dynamics_only_count": sum(
+            bool(row["deep_beats_dynamics_only"]) for row in draw_rows
+        ),
         "n_travellers": int(n_travellers),
         "top_k": int(top_k),
         "draw_rows": draw_rows,
@@ -227,6 +230,7 @@ def run_and_write_structure_recovery(config_path, observations_path, out_path):
     payload = {
         "schema": STRUCTURE_RECOVERY_SCHEMA,
         "lanes": lanes,
+        "selected_lane": "the external simulation" if len(lanes) > 1 else "the fixture",
         # SECONDARY robustness block: additive between-draw spread across independent
         # synthetic generator seeds. The `lanes` rows above stay the sole canonical values.
         "cross_generator": cross_generator_structure_robustness(

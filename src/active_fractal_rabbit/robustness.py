@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Callable, Iterable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from statistics import median
+from uuid import uuid4
 
 from .config import derived_run
+from .fractalrabbit import file_sha256
 
 
 def empirical_interval(values: Iterable[float]) -> dict[str, float]:
@@ -190,17 +192,46 @@ def compare_upstream_metrics(
     }
 
 
-def write_variance_bands(out_path, rows: list[dict[str, float]]):
+@dataclass
+class VarianceGeneration:
+    """Current producer handoff, never reconstructed by scanning a run directory."""
+
+    execution: str
+    n_realizations: int
+    generation_id: str = field(default_factory=lambda: uuid4().hex, init=False)
+    sources: dict[str, tuple[Path, str]] = field(default_factory=dict, init=False)
+
+
+def write_variance_bands(
+    out_path,
+    rows: list[dict[str, float]],
+    *,
+    generation: VarianceGeneration | None = None,
+):
+    payload = summarize_variance_bands(rows)
+    if generation is not None:
+        payload["generation_id"] = generation.generation_id
+        payload["execution"] = generation.execution
+        payload["observation_sources"] = {
+            name: {"path": str(path), "sha256": digest}
+            for name, (path, digest) in generation.sources.items()
+        }
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
-        json.dumps(summarize_variance_bands(rows), indent=2, sort_keys=True) + "\n",
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     return out
 
 
-def run_and_write_variance_bands(config_path, out_path, *, n_realizations: int):
+def run_and_write_variance_bands(
+    config_path,
+    out_path,
+    *,
+    n_realizations: int,
+    generation: VarianceGeneration | None = None,
+):
     """Run repeated synthetic realizations and summarize key verdict metrics.
 
     The repeated runs use the same simulator/configuration but force the model
@@ -220,6 +251,16 @@ def run_and_write_variance_bands(config_path, out_path, *, n_realizations: int):
     from .structure_recovery import run_structure_recovery
 
     base = load_config(config_path)
+    if type(n_realizations) is not int or n_realizations < 1:
+        raise ValueError("n_realizations must be a positive integer")
+    if generation is not None and (
+        generation.execution != base.fractalrabbit.execution
+        or generation.n_realizations != n_realizations
+        or generation.sources
+    ):
+        raise ValueError(
+            "variance generation must be fresh and match the selected lane and count"
+        )
     rows: list[dict[str, float]] = []
     for index in range(n_realizations):
         run_id = f"variance_realization_{index + 1}"
@@ -227,6 +268,19 @@ def run_and_write_variance_bands(config_path, out_path, *, n_realizations: int):
         inference = replace(base.inference, model=model)
         cfg = derived_run(base, run_id, inference=inference)
         result = run_pipeline(cfg, config_path)
+        if generation is not None:
+            source = result.observations_path
+            digest = result.metadata["observation_bundle"]["xy_sha256"]
+            if (
+                result.run_id != run_id
+                or result.metadata["fractalrabbit_execution"] != generation.execution
+                or source.is_symlink()
+                or file_sha256(source) != digest
+            ):
+                raise ValueError(
+                    f"variance result does not match the current run: {run_id}"
+                )
+            generation.sources[run_id] = source, digest
         sequence = discretize_observations(
             parse_waypoint_csv(result.observations_path), cfg.inference
         )
@@ -268,7 +322,7 @@ def run_and_write_variance_bands(config_path, out_path, *, n_realizations: int):
                 - mission.pragmatic_recovery,
             }
         )
-    return write_variance_bands(out_path, rows)
+    return write_variance_bands(out_path, rows, generation=generation)
 
 
 def _abs_delta(left: dict[str, object], right: dict[str, object], key: str) -> float:

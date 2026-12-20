@@ -1,0 +1,167 @@
+# Review a completed synthetic study
+
+Use the [explorer](explorer.md) to run small experiments on the checked
+fixtures with `scripts/31_explore.py`. Use `scripts/32_review_study.py` to
+inspect decisions already recorded in a study. The review reads six JSON
+files, checks their consistency and builds a single HTML file. Opening that
+file requires only a browser with JavaScript enabled.
+
+## Build and verify the page
+
+Start at the repository root with Python 3.14, uv 0.13.7 and the locked
+dependencies available locally. The [quickstart](quickstart.md) covers
+environment setup. Reading a completed study requires neither Java nor
+the manuscript renderer. For an offline session, keep uv offline too.
+
+```bash
+export UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never
+uv run --frozen python scripts/32_review_study.py
+uv run --frozen python scripts/32_review_study.py --verify-only
+```
+
+Open `output/review/study.html`. **Save measurements** exports the selected
+fields embedded in the page. Keep the original JSON files for verification.
+
+If you need inputs, follow the [study execution guide](study-execution.md).
+Run `uv run --frozen python scripts/07_run_full_study.py --lane fixture`
+for the no-Java path or use the combined run below. A single pipeline run,
+the explorer and `--lane external` alone each omit required analyses. Wait
+until the writer finishes and check its report in `output/runs/study_reports/`.
+Use an isolated checkout to preserve an earlier study.
+
+## Six source files
+
+The default input directory is `output/runs/`. The
+[consistency checks](../../src/active_fractal_rabbit/study_checks.py)
+read these regular files directly. Paths recorded inside them are metadata.
+
+| Source | What to inspect |
+| --- | --- |
+| `multiplicity_ledger.json` | Individual intervals, corrected decisions and the primary and diagnostic counts |
+| `poisoning_robustness.json` | Fixture detection scores by seed, perturbation and training protocol |
+| `variance_bands.json` | Execution lane, generation ID, expected draws and source digests for the repeat audit |
+| `privacy_utility_frontier_repeats.json` | Availability, duplicated inputs, coarsening and minimum-collection decisions |
+| `factorial_pymdp_analysis_fixture.json` | Fixture prediction targets, scored rows and coverage of policy and free-energy calculations |
+| `anticipatory_analysis.json` | Gap-filling and location-blind Brier skill on the indicated source |
+
+## Four questions to ask
+
+### Which comparisons survive adjustment?
+
+In **Comparisons**, select **Primary only** and switch between **Individual
+interval**, **Holm** and **Benjamini–Hochberg**. Select a tile to inspect
+the mean gain, interval and p-value together. A positive gain favors the
+candidate. A small one-sided p-value alone cannot clear the interval rule.
+Both adjustments use the full family even when the display shows only
+diagnostics. A diagnostic clearance applies to its own test conditions.
+
+### What information did the detector have?
+
+In **Integrity**, choose a disturbance and rate, then expand the scores by
+seed. The two protocols score identical damaged reports against the same
+Markov baseline. Initial reports are excluded from the scored rows.
+
+- **Reported prefix.** Both predictors learn from earlier reported cells
+  in stored traveller order. The reference filter scores each report
+  before updating its counts. It also sees the unchanged time, speed and
+  burst categories. The experiment fixes the categories before corruption,
+  so it does not simulate online processing of raw waypoints.
+- **Full clean fit.** The sensitivity check fits the reference on the
+  complete undamaged fixture, including future rows. Its extra information
+  can change the result. Keep this check separate from the primary one.
+
+The lines span the 2.5th to 97.5th percentiles of area under the ROC curve
+(AUC) across perturbation seeds on one fixture. Separation requires the
+filter's lower endpoint to exceed the Markov upper endpoint. The paired
+check instead takes the difference within each seed and tests whether its
+lower endpoint exceeds zero. The two decisions can differ. Even in a
+combined run this panel describes the fixture. Consult the separate
+`poisoning_robustness_external.json` for simulator results when available.
+
+### How many distinct inputs were tested?
+
+In **Privacy**, inspect availability and distinct inputs before counting
+passes. The repeat audit checks the generation ID, execution lane and
+expected draw count against the variance file, then matches the reported
+digests for completed repeats. Repeating the same fixture can test
+reproducibility but supplies only one distinct input.
+
+The joint test requires both excess utility and event uniqueness to stay
+level or fall at every coarsening step. Inspect intermediate decisions even
+when the endpoints look favorable. The minimum-collection criterion is
+separate. Event uniqueness is a synthetic risk indicator and cannot
+establish privacy protection for people.
+
+### Are the prediction targets comparable?
+
+In **Prediction**, check the target, available information and scored rows
+before comparing losses. A next-cell score and joint scores over four or six
+fields answer different questions. Read the policy and free-energy counts
+separately. On rows without a direct free-energy evaluation, the factorial
+analysis records predictive loss as a proxy.
+
+For gap filling, positive Brier skill means lower error than persistence.
+A negative value means higher error. The two filters both observe speed,
+which is derived from displacement. Only one conditions the transition on
+speed. Gap scores cover masked non-initial reports and persistence holds
+the last reported cell. In the blind test, filters see the first location
+per traveller and all reports count. Persistence uses a base rate first
+and the true previous cell thereafter. Check the source label before
+comparing this panel across runs.
+
+## Preserve and recheck a review
+
+To inspect retained files, point `--runs` at the directory containing the
+six inputs and choose an unused `.html` path. Repeat the same paths for
+verification.
+
+```bash
+uv run --frozen python scripts/32_review_study.py --runs retained/runs --output output/review/retained.html
+uv run --frozen python scripts/32_review_study.py --runs retained/runs --output output/review/retained.html --verify-only
+```
+
+The builder refuses to replace a different page. Verification reads all
+six sources, checks their contents, rebuilds the page in memory and
+compares every byte. Expand **Source files and SHA-256 digests** to identify
+the exact input bytes. Even a whitespace change to a JSON input changes
+its digest. Changes to the reader can also change the page.
+
+Keep the original page, source files, study report and code revision
+together. If verification fails, inspect the named input or use the
+original reader revision. Preserve older studies when a schema changes.
+A matching page establishes consistency with the supplied files. It cannot
+authenticate the producer, prove that all files came from a single run,
+replay raw trajectories or establish publication readiness. Use the
+[run guide](../RUN_GUIDE.md) for the separate project checks.
+
+## Run the pinned simulator offline
+
+The optional combined study needs Git, JDK 21, Maven, locally available
+build plugins and dependencies, and a clean, writable simulator source
+cache. The [external configuration](../../configs/fractalrabbit_external.yaml)
+specifies the upstream URL and full commit. The source checkout lives in
+`.cache/fractalrabbit/fractalrabbit-<first 12 commit characters>/` and
+must have the configured `origin` and commit available locally. Use a
+dedicated cache because the runner checks out the pinned commit detached.
+Set `AFR_JAVA_HOME` if needed for [JDK discovery](external_lane.md).
+
+```bash
+export AFR_OFFLINE=1 UV_OFFLINE=1 UV_PYTHON_DOWNLOADS=never
+uv run --frozen python scripts/00_preflight.py
+uv run --frozen python scripts/07_run_full_study.py --lane both --dry-run
+uv run --frozen python scripts/07_run_full_study.py --lane both
+```
+
+Preflight checks the toolchain. The dry run lists planned work. Neither
+proves that the cache contains a buildable revision. With `AFR_OFFLINE=1`
+the [simulator runner](../../src/active_fractal_rabbit/fractalrabbit.py)
+skips upstream fetches and runs Maven offline. It checks the commit and
+tree in a private local checkout, builds a fresh dependency JAR, and checks
+its SHA-256 digest before and after execution. A previously built JAR
+alone cannot satisfy these requirements. Missing source or Maven inputs
+can block the run. The separate upstream sensitivity comparison also needs
+cached candidate revisions and may report a blocked result.
+
+The flag applies to the simulator build. It does not configure uv, the
+GNN reader or the manuscript renderer. The simulator generates synthetic
+trajectories and can produce different draws on the same pinned revision.

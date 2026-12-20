@@ -17,6 +17,7 @@ How much can a filter infer between sparse reports? This project turns synthetic
 | When does a factor approximation change a decision? | [Joint forecasts](docs/methods/joint-forecast.md) | Control costs, tie points, disagreement intervals and bounds |
 | Can coarse spatial memory help? | [Region memory](docs/methods/region-memory.md) | Held-out prediction, paired intervals and independent repeats |
 | How do I rebuild a study? | [Study execution](docs/guides/study-execution.md) | Preview, stage timings, inputs and completion records |
+| Which findings hold up in a completed run? | [Study review](docs/guides/study-review.md) | Adjusted comparisons, corruption checks, privacy repeats and prediction targets |
 | How are plots produced and checked? | [Figure pipeline](docs/architecture/figure-pipeline.md) | Renderer families, registry, publication and audit trail |
 
 The [quickstart](docs/guides/quickstart.md) covers a first run. The
@@ -143,6 +144,26 @@ Read the study report printed by the runner. For a complete rebuild with
 the pinned Java simulator, use `--lane both` in a suitable environment.
 The [study guide](docs/guides/study-execution.md) explains prerequisites,
 single-writer output ownership, failure records and optional stages.
+For an [offline simulator build](docs/guides/study-review.md#run-the-pinned-simulator-offline),
+`AFR_OFFLINE=1` requires cached pinned source, JDK 21, Maven and its local
+dependencies. Each build produces a fresh JAR.
+
+### Review a completed study
+
+After a fixture or combined study, inspect its decisions locally. The
+[explorer](docs/guides/explorer.md) runs its own experiments. The
+[study review](docs/guides/study-review.md) reads six study files without
+refitting the models.
+
+```bash
+uv run --frozen python scripts/32_review_study.py
+uv run --frozen python scripts/32_review_study.py --verify-only
+```
+
+Open `output/review/study.html`. Select a comparison to see its interval
+and adjusted decision, then compare the two training protocols in
+**Integrity**. Verification checks the whole page against the current
+inputs and reader. Use a new `--output` filename to preserve earlier reviews.
 
 ### Render and verify a publication package
 

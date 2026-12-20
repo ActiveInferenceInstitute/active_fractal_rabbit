@@ -1,31 +1,12 @@
-"""The principled-inference path: a fair, oracle-stripped comparison of predictors
-that must INFER the latent cell, with a leakage-guarded decomposition.
+"""Separate the contributions of observation uncertainty, memory and return priors.
 
-The transparent SOTA baselines lead on raw next-cell loss only because they are
-handed the true previous cell as an oracle. This module asks the honest question a
-deployed system actually faces -- *given the emission, how much does principled
-inference of the latent cell help?* -- with predictors that share the locked split
-AND the transition source (all learn the transition from the same true observed
-cells; the handicap is purely at PREDICTION time), differing only in how they form
-the previous-cell estimate they predict from:
-
-* ``oracle``  -- the true previous cell (the leaderboard predictor; the cheat).
-* ``hard``    -- the argmax of the emission posterior P(cell | obs) (point estimate).
-* ``soft``    -- the full emission posterior, marginalized through the transition
-                 (single-step Bayesian inference, no memory).
-* ``soft+boost`` -- the soft predictor plus a per-traveller visited-cell prior: the
-                 strongest FAIR non-recursive competitor.
-* ``aif``     -- the recursive active-inference belief (soft inference + temporal
-                 accumulation across the stream).
-
-Honest findings this supports (and the overclaims it does NOT): soft marginalization
-is the dominant inference gain over a hard point estimate; recursive temporal belief
-adds a further but smaller gain at a matched feature set; a return-boosted soft Markov
-is a strong fair competitor that beats the boost-free recursive filter, so the filter
-is "best" only once both carry the visited-cell feature; and none of these beat the
-oracle-fed baseline, so this is a fair-comparison result, never a SOTA or operational
-claim. The transition source is held identical across predictors (a leakage guard),
-so the decomposition attributes gains to inference, not to a hidden data advantage.
+Predictors share a locked traveller split and the true observed cells used for
+transition fitting. The oracle sees the previous cell at prediction time.
+The hard and soft baselines use the mode or the full emission posterior.
+The recursive filter carries a belief between reports. Matched comparisons
+apply the same visited-cell prior to both methods. Direction and magnitude
+are measured anew for each run. The smoothing sweep changes both emissions
+and transitions while preserving the observations.
 """
 
 from __future__ import annotations
@@ -239,13 +220,17 @@ def emission_noise_sweep(
     holdout_fraction: float = 0.4,
     seed: int = 20260616,
 ) -> dict[str, object]:
-    """Trace inference losses as the emission channel gets noisier (more smoothing =>
-    a more diffuse P(cell|obs)). Reports the soft and AIF losses and the AIF-over-soft
-    gap at each level. The advantage stays positive across the range, but its magnitude
-    and the location of any interior peak are seed-sensitive on this tiny fixture and
-    are NOT asserted as structural -- see the small-sample caveat in the manuscript.
-    """
+    """Compare regularization settings on exactly the same observed cells.
 
+    The public name and JSON keys retain their original spelling. Smoothing
+    changes the fitted emission and transition counts together. This sweep
+    does not flip observations or isolate an emission-only effect.
+    """
+    if not smoothing_levels or any(
+        not np.isfinite(s) or s <= 0 for s in smoothing_levels
+    ):
+        raise ValueError("smoothing levels must be finite and positive")
+    smoothing_levels = tuple(sorted(set(smoothing_levels)))
     points = []
     for sm in smoothing_levels:
         loss = fair_inference_ladder(
@@ -265,9 +250,9 @@ def emission_noise_sweep(
     return {
         "schema": FAIR_INFERENCE_SCHEMA,
         "points": points,
-        # Against the FAIR matched-source soft comparator, recursion's gain is small or
-        # negative when observations are clean and grows as the channel gets noisier:
-        # recursive temporal belief earns its keep specifically under observation noise.
+        "sweep_axis": "model_smoothing",
+        "observations_perturbed": False,
+        "interpretation": "The same smoothing parameter regularizes emissions and transitions at fixed observed cells.",
         "recursion_advantage_grows_with_noise": bool(advantages[-1] > advantages[0]),
         "recursion_negative_at_lowest_noise": bool(advantages[0] < 0),
         "advantage_range_nats": [float(min(advantages)), float(max(advantages))],
@@ -449,17 +434,17 @@ def fair_sota_robustness(
             "this is a directional, hypothesis-generating result"
         ),
         "claim_status": "provisional_single_vendor_directional",
-        "cross_vendor_pending": "2026-06-20",
-        "same_vendor_redteam_caveat": "4-lens RedTeam is Claude-family only; shares correlated blind spots until Forge cross-vendor (2026-06-20)",
+        "cross_vendor_pending": None,
+        "same_vendor_redteam_caveat": "This run does not establish independent external review.",
         "metric_prespecified": "prequential next-cell -log loss = the locked SOTA task contract (afr-35), not chosen post-hoc to favor AIF",
         "evidence_strength": (
             "directional, best-among-tested-predictors on a small (few-traveller) fixture; NOT "
             "independent across seeds (the seeds reshuffle the same ~few travellers); CI-separation "
-            "withheld (no valid interval at this cluster count); provisional pending cross-vendor + more travellers"
+            "withheld (no valid interval at this cluster count); additional independent samples are needed"
         ),
         "known_minor_asymmetries": (
             "the AIF posterior is seeded from the train-derived D prior the soft baselines lack; "
-            "measured impact ~1e-4 nats, immaterial vs the ~0.25-nat margin"
+            "this contrast does not isolate the size of that effect"
         ),
         # finding 2: precision self-improvement (paired, NOT fed into the verdict above)
         "precision_gain_loss_win_rate": f"{gain_loss_wins}/{n}",
@@ -663,7 +648,7 @@ def run_and_write_fair_inference(
     out_path: str | Path,
     observations_path: ExternalObservationPaths = None,
 ) -> Path:
-    """Run the fair-inference ladder + noise sweep + SOTA robustness and write the artifact.
+    """Run the fair-inference ladder + smoothing sweep + SOTA robustness and write the artifact.
 
     The primary artifact always uses the configured fixture. If a current external
     observations file is supplied, the artifact records it as an explicitly

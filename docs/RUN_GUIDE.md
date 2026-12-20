@@ -95,6 +95,29 @@ to bind the run to the tested commit before publishing with GitHub CLI. See the
 [status context record](todo/required-gnn-status-context-alignment.md) for the
 observed GitHub rules and pending enforcement decision.
 
+## Inspect a study locally
+
+Both pages open directly in a browser. They are optional research tools
+outside the gate arms. Run the commands from the repository root with
+the pinned Python environment ready.
+
+| Goal | Command | Open locally |
+| --- | --- | --- |
+| [Explore the fixtures](guides/explorer.md) without Java or prior study outputs | `uv run --frozen python scripts/31_explore.py` | `output/runs/explorer/index.html` |
+| [Review six files](guides/study-review.md) from a completed fixture or combined study | `uv run --frozen python scripts/32_review_study.py` | `output/review/study.html` |
+
+Append `--verify-only` to either command for a read-only check. The explorer
+uses its saved bundle. The review needs the original six JSON inputs and
+compares the entire page with one built in memory. Preserve the revision,
+[study report](guides/study-execution.md) and input files together.
+
+For a combined study without upstream downloads, see the
+[offline simulator prerequisites](guides/study-review.md#run-the-pinned-simulator-offline).
+`AFR_OFFLINE=1` controls simulator Git and Maven operations. The pinned
+source must be cached and Maven must be able to build a fresh JAR locally.
+Configure uv separately for offline operation. The GNN arm has its own
+parser checkout and environment requirements.
+
 ## Manuscript numbers and render path
 
 Manuscript result values are not typed into prose. `scripts/z_generate_manuscript_variables.py`
