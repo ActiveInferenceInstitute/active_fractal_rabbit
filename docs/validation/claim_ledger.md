@@ -33,6 +33,10 @@ two simulator records. Each becomes relevant at its own stage.
 
 For a claim about a particular draw, follow the `source` or lane label in the referenced measurement. The [study report](../guides/study-execution.md) records which stages ran. Compare that report with the [multiplicity decisions](../../src/active_fractal_rabbit/multiplicity_ledger.py), the [scoring rules](../methods/fair-frontier-sota.md) and the [model specifications](../../models/README.md) before interpreting a rank or direction. A separate replay or a prior output directory cannot complete an earlier report.
 
+## Checking fixture measurements
+
+In the rows below, the word “metric” before a field name binds one decimal result to that exact top-level field in the cited JSON file. The audit compares both values at six decimal places. A value in another field cannot support the claim. These regression values describe the checked fixture only. The manuscript still reads its measurements from generated artifacts.
+
 ## Evidence Rows Bind Claims to Sources
 
 | claim | evidence type | source |
@@ -68,7 +72,9 @@ For a claim about a particular draw, follow the `source` or lane label in the re
 | The optional external sweep reports dispersion across synthetic simulator draws in `sensitivity_summary_external.json` | code, test, limitation | `src/active_fractal_rabbit/sweeps.py`, `tests/test_pipeline.py::test_sensitivity_replicates_follow_experiment_repetitions`, `docs/guides/external_lane.md` |
 | The parser checks alignment with the XY stream when a PLACES companion exists. Without one, the pipeline can score spatial cells from coordinates | code, test, artifact | `fractalrabbit.parse_places_csv`, `ground_truth.align_places`, `output/runs/default/ground_truth.csv` |
 | Recovery is near-perfect when location is observed — stated as construction, not achievement | manuscript, code | `docs/manuscript/03_results.md`, `ground_truth.state_recovery` |
-| In the `configs/sweep.yaml` fixture run `sensitivity_no_location`, use the recorded top-1 accuracy and Brier skills against both the base-rate null and the persistence oracle. A sign against one null does not imply the same sign against the other | flip test, artifact | `tests/test_ground_truth.py`, `output/runs/sensitivity_no_location/metrics.json` (`state_recovery_reference_top1_accuracy`, `reference_brier_skill_vs_base_rate`, `reference_brier_skill_vs_persistence`) |
+| In the deterministic `sensitivity_no_location` fixture sweep, the most likely cell matches the true cell on a fraction 0.168750 of reports | flip test, artifact | `tests/test_ground_truth.py`, `output/runs/sensitivity_no_location/metrics.json`, metric `state_recovery_reference_top1_accuracy` |
+| On that same withheld-location fixture, the reference filter beats the base rate with Brier skill 0.032671 | artifact | `output/runs/sensitivity_no_location/metrics.json`, metric `reference_brier_skill_vs_base_rate` |
+| On that same withheld-location fixture, the reference filter loses to persistence with Brier skill -3.474558 | artifact | `output/runs/sensitivity_no_location/metrics.json`, metric `reference_brier_skill_vs_persistence` |
 | The single-factor agent records state, policy and variational diagnostics. Count policy evaluations separately from state checks for any other model | code, test | `pymdp_agent.run_pymdp_inference`, `output/runs/default/pymdp_trace.csv`, `tests/test_pymdp_agent.py` |
 | The seven CSV parameters are the full upstream-configurable surface; internals are documented constants | upstream source, manuscript table | pinned `MainClassFR.java`, `docs/manuscript/S03_simulator_boundary.md` |
 | The primary subsample and the mean and range over additional subsamples describe different sources of variation in location-withheld recovery. Their peaks can occur at different report densities | artifact, figure, test | `output/runs/sparsity_analysis.json`, `output/figures/sparsity_recovery.png`, `tests/test_sparsity.py` |

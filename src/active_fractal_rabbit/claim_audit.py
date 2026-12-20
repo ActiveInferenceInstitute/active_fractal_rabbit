@@ -8,6 +8,7 @@ project's evidence ledger and whether high-risk framing remains bounded.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -385,6 +386,11 @@ def audit_claims(
     numeric_report = _verify_ledger_numeric_content(root, ledger_rows)
     if strict_numeric:
         violations.extend(numeric_report["violations"])
+        if (
+            not path_report["violations"]
+            and numeric_report["claims_checked_for_numeric_content"] == 0
+        ):
+            violations.append("complete claim ledger has no numeric artifact checks")
 
     payload: dict[str, Any] = {
         "schema": CLAIM_AUDIT_SCHEMA,
@@ -399,6 +405,7 @@ def audit_claims(
         "ledger_numeric_content_checks": numeric_report[
             "claims_checked_for_numeric_content"
         ],
+        "named_metric_checks": numeric_report.get("named_metric_checks", []),
         "numeric_content_warnings": numeric_report["violations"],
         "strict_numeric": strict_numeric,
         "violations": violations,
@@ -634,6 +641,26 @@ def _flatten_json_numbers(payload: Any) -> set[float]:
     return numbers
 
 
+_METRIC_BINDING = re.compile(r"\bmetric\s+`([^`]+)`")
+
+
+def _verify_named_metric(root: Path, source: str, field: str, stated: float) -> dict:
+    """Bind a deterministic fixture statistic to a single field at six decimals."""
+    try:
+        payload = json.loads((root / source).read_bytes())
+        value = payload.get(field) if isinstance(payload, dict) else None
+    except (ValueError, OSError):
+        value = None
+    measured = value if type(value) in (int, float) and math.isfinite(value) else None
+    return {
+        "path": source,
+        "field": field,
+        "stated": stated,
+        "measured": measured,
+        "matched": measured is not None and round(measured, 6) == round(stated, 6),
+    }
+
+
 def _verify_ledger_numeric_content(
     root: Path, ledger_rows: list[dict[str, str]]
 ) -> dict[str, Any]:
@@ -649,9 +676,14 @@ def _verify_ledger_numeric_content(
     """
 
     claims_checked = 0
+    named_checks = []
     violations: list[str] = []
     for row in ledger_rows:
         claim_numbers = _extract_claim_numbers(row["claim"])
+        fields = _METRIC_BINDING.findall(row["source"])
+        if fields and (len(fields) != 1 or len(claim_numbers) != 1):
+            violations.append(f"one metric requires one decimal claim: {row['claim']}")
+            continue
         if not claim_numbers:
             continue
         json_paths = []
@@ -662,6 +694,19 @@ def _verify_ledger_numeric_content(
         if not json_paths:
             continue
         claims_checked += 1
+        if fields:
+            if len(json_paths) != 1:
+                violations.append(f"metric {fields[0]} requires one JSON file")
+                continue
+            check = _verify_named_metric(
+                root, json_paths[0], fields[0], claim_numbers[0]
+            )
+            named_checks.append(check)
+            if not check["matched"]:
+                violations.append(
+                    f"{json_paths[0]} metric {fields[0]} differs from stated {claim_numbers[0]}"
+                )
+            continue
         artifact_numbers: set[float] = set()
         for json_path in json_paths:
             try:
@@ -680,6 +725,7 @@ def _verify_ledger_numeric_content(
                 )
     return {
         "claims_checked_for_numeric_content": claims_checked,
+        "named_metric_checks": named_checks,
         "violations": violations,
     }
 

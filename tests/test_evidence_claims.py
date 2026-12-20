@@ -28,3 +28,35 @@ def test_unsupported_sentence_is_a_violation_even_alongside_missing_outputs(tmp_
             and issue["text"] in v
             for v in result["violations"]
         )
+
+
+def test_ledger_checks_each_fixture_statistic_against_its_named_field(tmp_path):
+    import json
+    from active_fractal_rabbit.claim_audit import (
+        _parse_claim_ledger,
+        _verify_ledger_numeric_content,
+    )
+
+    root = Path(__file__).resolve().parents[1]
+    rows = _parse_claim_ledger(root / "docs/validation/claim_ledger.md")
+    source = tmp_path / "output/runs/sensitivity_no_location/metrics.json"
+    source.parent.mkdir(parents=True)
+    numbers = {
+        "state_recovery_reference_top1_accuracy": 0.16875,
+        "reference_brier_skill_vs_base_rate": 0.032671049,
+        "reference_brier_skill_vs_persistence": -3.47455809,
+    }
+    source.write_text(json.dumps(numbers))
+    checks = _verify_ledger_numeric_content(tmp_path, rows)
+    assert not checks["violations"]
+    assert {r["field"] for r in checks["named_metric_checks"]} == set(numbers)
+    assert all(r["matched"] for r in checks["named_metric_checks"])
+    for field in numbers:
+        for wrong in (None, True, numbers[field] + 0.00001):
+            # Even a matching value elsewhere in the file cannot rescue this claim.
+            source.write_text(
+                json.dumps(numbers | {field: wrong, "other": numbers[field]})
+            )
+            report = _verify_ledger_numeric_content(tmp_path, rows)
+            assert len(report["violations"]) == 1
+            assert field in report["violations"][0]
