@@ -553,3 +553,26 @@ def test_cell_rows_must_agree_with_factorial_inventory(portable, field):
     _write(portable, FACTORIAL, data)
     with pytest.raises(ValueError, match=field):
         load_checked_study(portable)
+
+
+def test_benchmark_does_not_borrow_diagnostics_from_other_lane(portable):
+    from active_fractal_rabbit.sota_benchmark import _lane_diagnostics
+
+    _write(
+        portable,
+        "efe_location_frontier",
+        {"location_joint_share": 0.75, "residual_localized_without_location": 0.2},
+    )
+    _write(portable, "neural_baseline", {"neural_logistic_mean_predictive_loss": 0.4})
+    fixture = _lane_diagnostics(portable, "fixture")
+    assert fixture[:2] == (
+        True,
+        _read(portable, INTEGRITY)["combined_integrity_gate_passed"],
+    )
+    assert len(fixture[2]) == 1
+    assert _lane_diagnostics(portable, "external") == (None, None, [])
+    for key in ("efe_location_frontier", "neural_baseline", INTEGRITY):
+        _write(portable, key + "_external", _read(portable, key))
+    external = _lane_diagnostics(portable, "external")
+    assert external[:2] == fixture[:2]
+    assert external[2][0]["mean_predictive_loss"] == 0.4

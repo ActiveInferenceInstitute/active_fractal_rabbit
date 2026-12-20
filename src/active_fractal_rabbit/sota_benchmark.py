@@ -632,9 +632,7 @@ def run_and_write_sota_benchmark(
     # Minimization and integrity verdicts come from their own artifacts when present.
     # Sibling minimization/integrity artifacts live in the same runs directory.
     runs = Path(out_dir)
-    minimization_ok = _minimization_ok(runs / "efe_location_frontier.json")
-    integrity_ok = _integrity_ok(runs / "poisoning_robustness.json")
-    full_stream = _full_stream_rows_from_artifacts(runs)
+    minimization_ok, integrity_ok, full_stream = _lane_diagnostics(runs, lane)
 
     payload = run_sota_benchmark(
         sequence,
@@ -771,7 +769,19 @@ def _integrity_ok(path: Path) -> bool | None:
         return None
 
 
-def _full_stream_rows_from_artifacts(runs: Path) -> list[dict[str, object]]:
+def _lane_diagnostics(runs: Path, lane: str):
+    """Missing simulator evidence must never silently resolve to fixture files."""
+    suffix = {"fixture": "", "external": "_external"}[lane]
+    return (
+        _minimization_ok(runs / f"efe_location_frontier{suffix}.json"),
+        _integrity_ok(runs / f"poisoning_robustness{suffix}.json"),
+        _full_stream_rows_from_artifacts(runs, suffix=suffix),
+    )
+
+
+def _full_stream_rows_from_artifacts(
+    runs: Path, *, suffix: str = ""
+) -> list[dict[str, object]]:
     """Collect heavier candidate losses already produced by other analyses."""
 
     rows: list[dict[str, object]] = []
@@ -804,7 +814,7 @@ def _full_stream_rows_from_artifacts(runs: Path) -> list[dict[str, object]]:
         ),
     ]
     for model, family, fname, loss_key in sources:
-        data = _load_json(runs / fname)
+        data = _load_json(runs / f"{Path(fname).stem}{suffix}.json")
         if data is None:
             continue
         loss = data.get(loss_key)

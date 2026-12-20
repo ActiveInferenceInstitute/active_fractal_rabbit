@@ -373,7 +373,7 @@ def _captions(
             "from the primary fixture draw, identifying belief marginalization as the mechanism behind the gain."
         ),
         "sequence_baselines": (
-            "Source sequence_baseline_analysis.json shows prequential next-cell loss and skill relative to "
+            "Source sequence_baseline_analysis.json shows prequential next-cell loss on synthetic reports and skill relative to "
             "the online base rate. Each traveller's first report is excluded. Phase and metadata variants use "
             "current report fields, including displacement-derived speed for the metadata predictor. "
             "The minimum describes this ladder only. The single-factor pymdp score covers a different "
