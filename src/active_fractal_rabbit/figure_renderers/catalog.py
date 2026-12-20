@@ -350,15 +350,16 @@ def _captions(
             "blind acquisition on this synthetic trace."
         ),
         "anomaly_detection": (
-            "Source anomaly_analysis.json scores synthetic rare-cell and random-cell replacements after fitting "
-            "the clean routine. The two variational free energy bars show ROC AUC on their respective altered "
-            "streams. First-occurrence novelty is scored on the rare-cell stream only."
+            "Source anomaly_analysis.json reports ROC AUC after replacing cells in synthetic reports. "
+            "Surprise is negative log predictive probability, equal to variational free energy at the exact "
+            "posterior. The counts show targets absent from the clean training stream. Novelty marks first "
+            "occurrences in the altered rare-cell stream only."
         ),
         "recoverability_frontier": (
-            "Source frontier_analysis.json compares observation-modality subsets on point recovery and occupancy-structure "
-            "recovery. Mean posterior mass on the true cell shows what direct location buys; occupancy total-variation "
-            "distance shows which aggregate structure survives minimization. The frontier is an oversight-positive map of "
-            "synthetic recoverability, not evidence about real populations."
+            "Source frontier_analysis.json compares synthetic recovery under channel minimization. "
+            "The no-location model retains time, speed derived from inter-report displacement and burst. "
+            "The left panel scores individual reports. The right compares the average posterior with the "
+            "observed cell frequencies on the same reports."
         ),
         "return_structure": (
             "Source return_structure_analysis.json shows move-step entropy reduction in nats, the positive part "
@@ -500,11 +501,11 @@ def _captions(
             "ringed cells from the others."
         ),
         "multiplicity_ledger": (
-            "Source multiplicity_ledger.json enumerates every synthetic AIF-versus-fair directional comparison with a one-sided "
-            "clustered-bootstrap p-value. Each pair joins the uncorrected and Holm-adjusted p-values on a log scale. "
-            "Pairs are sorted by raw p within each lettered group. Individual counts use the source interval gate. "
-            "Holm and Benjamini-Hochberg (BH) corrections use the complete family. Diagnostic results remain separate "
-            "from canonical comparisons in the count table."
+            "Source multiplicity_ledger.json groups synthetic regime and lane comparisons after full-family adjustment. "
+            "Each pair joins uncorrected and Holm-adjusted p-values, ordered by raw p within each group. "
+            "Holm and Benjamini–Hochberg (BH) columns count adjusted p-values meeting the cutoff. "
+            "The adjacent + gate columns additionally require individual clearance, including interval separation. "
+            "Within-trajectory phase segments are outside this family."
         ),
         "confound_taxonomy": (
             "Source confound_taxonomy.json maps every apparent active-inference advantage this synthetic benchmark raised and then "
@@ -641,7 +642,7 @@ def _caption_contracts(
             "a robust collection or sensing recommendation",
         ),
         "anomaly_detection": (
-            "VFE surprise behavior under injected synthetic routine breaks",
+            "predictive surprise under injected synthetic routine breaks",
             "deployment-ready anomaly detection",
         ),
         "recoverability_frontier": (

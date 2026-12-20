@@ -233,6 +233,9 @@ class AnticipatoryResult:
     skill_by_speed_cat: dict[int, float]
     n_blind_steps: int | None = None
     n_initial_reports: int | None = None
+    blind_persistence_brier: float | None = None
+    blind_flat_brier: float | None = None
+    blind_scrp_brier: float | None = None
 
 
 def run_anticipatory_analysis(
@@ -281,8 +284,10 @@ def run_anticipatory_analysis(
         full_model, sequence, gaps=blind, location_index=location_index, speed_b=speed_b
     )
     blind_pb = persistence_brier(cells, n_states, first)
-    blind_flat_skill = skill_score(_brier_on_all(blind_flat, cells), blind_pb)
-    blind_scrp_skill = skill_score(_brier_on_all(blind_scrp, cells), blind_pb)
+    blind_flat_b = _brier_on_all(blind_flat, cells)
+    blind_scrp_b = _brier_on_all(blind_scrp, cells)
+    blind_flat_skill = skill_score(blind_flat_b, blind_pb)
+    blind_scrp_skill = skill_score(blind_scrp_b, blind_pb)
 
     # Skill vs persistence per speed category on the gap steps.
     skill_by_cat: dict[int, float] = {}
@@ -309,6 +314,9 @@ def run_anticipatory_analysis(
         skill_by_speed_cat=skill_by_cat,
         n_blind_steps=n,
         n_initial_reports=int(first.sum()),
+        blind_persistence_brier=blind_pb,
+        blind_flat_brier=blind_flat_b,
+        blind_scrp_brier=blind_scrp_b,
     )
 
 
@@ -413,6 +421,9 @@ def anticipatory_payload(
         "location_blind_limit": {
             "n_scored_steps": result.n_blind_steps,
             "n_initial_reports": result.n_initial_reports,
+            "persistence_brier": result.blind_persistence_brier,
+            "flat_brier": result.blind_flat_brier,
+            "scrp_brier": result.blind_scrp_brier,
             "speed_clamp_edge": blind_edge,
             "flat_skill_vs_persistence": result.blind_persistence_skill_flat,
             "scrp_skill_vs_persistence": result.blind_persistence_skill_scrp,

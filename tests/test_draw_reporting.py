@@ -1,0 +1,128 @@
+"""Check synthetic conclusions against scores from the same observation mask."""
+
+import json
+from dataclasses import replace
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from active_fractal_rabbit.anticipatory import run_and_write_anticipatory
+from active_fractal_rabbit.config import load_config
+from active_fractal_rabbit.fractalrabbit import parse_waypoint_csv
+from active_fractal_rabbit.mission_collection import (
+    _mission_caveat,
+    mission_support,
+    run_and_write_mission_collection,
+)
+from active_fractal_rabbit.observations import discretize_observations
+from active_fractal_rabbit.study_checks import _anticipatory
+from active_fractal_rabbit.variable_provenance import (
+    STUDY_RESULT_SPECS,
+    study_result_tokens,
+)
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG = ROOT / "configs/default.yaml"
+FIXTURE = ROOT / "data/fixtures/fractalrabbit_sample.csv"
+
+
+def _tokens(**data):
+    inputs = {Path(spec.path).stem: {} for spec in STUDY_RESULT_SPECS}
+    return study_result_tokens({**inputs, **data})
+
+
+def test_both_masks_reconstruct_losses_and_reject_stale_blind_scores(tmp_path):
+    path = run_and_write_anticipatory(CONFIG, FIXTURE, tmp_path / "scores.json")
+    data = json.loads(path.read_text())
+    _anticipatory(data)
+    tokens = _tokens(anticipatory_analysis=data)
+    for prefix, key in (
+        ("GAP_FILL", "gap_filling"),
+        ("BLIND_LIMIT", "location_blind_limit"),
+    ):
+        row = data[key]
+        assert int(tokens[f"{prefix}_N_STEPS"]) == row["n_scored_steps"]
+        for model in ("flat", "scrp"):
+            loss = row[f"{model}_brier"]
+            expected = 1 - loss / row["persistence_brier"]
+            assert row[f"{model}_skill_vs_persistence"] == pytest.approx(expected)
+            assert float(tokens[f"{prefix}_{model.upper()}_BRIER"]) == pytest.approx(
+                loss, abs=5.1e-7
+            )
+            assert float(tokens[f"{prefix}_{model.upper()}_SKILL"]) == pytest.approx(
+                expected, abs=5.1e-7
+            )
+    data["location_blind_limit"]["scrp_brier"] += 0.001
+    with pytest.raises(ValueError, match="scrp_skill_vs_persistence"):
+        _anticipatory(data)
+
+
+@pytest.mark.parametrize(
+    "edge,word", [(-0.25, "lowers"), (0.0, "does not change"), (0.25, "raises")]
+)
+def test_direction_uses_each_mask_independently(tmp_path, edge, word):
+    path = run_and_write_anticipatory(CONFIG, FIXTURE, tmp_path / "scores.json")
+    data = json.loads(path.read_text())
+    for key, delta in (("gap_filling", edge), ("location_blind_limit", -edge)):
+        data[key].update(
+            persistence_brier=0.5,
+            flat_brier=0.5,
+            scrp_brier=(1 - delta) * 0.5,
+            flat_skill_vs_persistence=0.0,
+            scrp_skill_vs_persistence=delta,
+            speed_clamp_edge=delta,
+        )
+    tokens = _tokens(anticipatory_analysis=data)
+    opposite = {
+        "lowers": "raises",
+        "raises": "lowers",
+        "does not change": "does not change",
+    }
+    assert tokens["GAP_FILL_SPEED_DIRECTION"] == word
+    assert tokens["BLIND_LIMIT_SPEED_DIRECTION"] == opposite[word]
+    assert float(tokens["GAP_FILL_SPEED_EDGE"]) == edge
+    assert float(tokens["BLIND_LIMIT_SPEED_EDGE"]) == -edge
+    assert _tokens()["BLIND_LIMIT_SPEED_DIRECTION"] == "unavailable"
+
+
+def test_target_support_excludes_initial_reports_and_counts_only_varying_weights():
+    cfg = load_config(CONFIG)
+    seq = discretize_observations(parse_waypoint_csv(FIXTURE), cfg.inference)
+    cells = np.zeros(len(seq.observations), dtype=int)
+    initial = seq.is_first_observation
+    cells[initial] = 1
+    cells[np.flatnonzero(~initial)[0]] = 2
+    seq = replace(seq, spatial_states=cells)
+    empty = mission_support(seq, {1, 3})
+    assert empty == {
+        "n_scored_steps": int((~initial).sum()),
+        "n_mission_hits": 0,
+        "effective_weighting": False,
+    }
+    mixed = mission_support(seq, {1, 2})
+    assert mixed["n_mission_hits"] == 1 and mixed["effective_weighting"]
+    assert not mission_support(seq, {0, 2})["effective_weighting"]
+
+
+def test_mission_caveat_follows_both_comparators_and_report_support(tmp_path):
+    path = run_and_write_mission_collection(CONFIG, FIXTURE, tmp_path / "mission.json")
+    data = json.loads(path.read_text())
+    for regime in ("resolved", "unresolved"):
+        row = data[regime]
+        assert row["efe_beats_random"] == (row["efe"] > row["random"])
+        assert row["efe_beats_pragmatic"] == (
+            row["efe"] > row["pragmatic"] + data["pragmatic_margin"]
+        )
+    tokens = _tokens(mission_collection_analysis=data)
+    assert tokens["MISSION_CAVEAT"] == data["caveat"]
+    assert int(tokens["MISSION_TARGET_HITS"]) == data["n_mission_hits"]
+    for resolved in (True, False):
+        text = _mission_caveat(
+            {"regime": "resolved", "efe_beats_pragmatic": resolved},
+            {"regime": "unresolved", "efe_beats_pragmatic": not resolved},
+            varying_weights=False,
+        )
+        assert ("With resolved dynamics, EFE clears" in text) == resolved
+        assert ("With unresolved dynamics, EFE clears" in text) != resolved
+        assert "Constant weights" in text

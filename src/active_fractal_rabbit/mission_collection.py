@@ -8,14 +8,10 @@ over what is observed). Under uniform preferences the pragmatic term is zero and
 sensing is purely epistemic (the session-7 null). Under MISSION preferences the
 pragmatic term becomes load-bearing.
 
-The honest, prototype-verified finding is regime-scoped: EFE-led tasking does
-is judged against pure-pragmatic tasking on the expanded benchmark, including
-the weak-dynamics comparison. The epistemic term can move the ranking, but on
-this synthetic run it does not clear the configured meaningful-improvement
-margin over the simpler pragmatic baseline. The benchmark lesson is therefore
-an honest null, not a capability win. This is a synthetic-data, abstract
-budgeted-inference study — not an operational tasking policy for any real
-system.
+Compare each regime against the pragmatic margin separately. When the
+least occupied cells never occur in the scored reports, all recovery
+weights coincide. The schedule can still depend on the preferences.
+This is a synthetic benchmark with no operational recommendation.
 """
 
 from __future__ import annotations
@@ -172,6 +168,39 @@ def run_mission_collection(
 MISSION_COLLECTION_SCHEMA = "active-fractal-rabbit-mission-collection-v1"
 
 
+def mission_support(sequence: ObservationSequence, mission_cells: set[int]) -> dict:
+    """Measure support on exactly the non-initial reports scored for recovery."""
+    scored = np.asarray(sequence.spatial_states)[
+        ~np.asarray(sequence.is_first_observation, dtype=bool)
+    ]
+    hits = int(np.isin(scored, sorted(mission_cells)).sum())
+    return {
+        "n_scored_steps": len(scored),
+        "n_mission_hits": hits,
+        "effective_weighting": 0 < hits < len(scored),
+    }
+
+
+def _mission_caveat(resolved: dict, unresolved: dict, varying_weights: bool) -> str:
+    def decision(row: dict) -> str:
+        verdict = "clears" if row["efe_beats_pragmatic"] else "does not clear"
+        return f"With {row['regime']} dynamics, EFE {verdict} the pragmatic margin."
+
+    weighting = (
+        "Recovery weights vary across scored reports."
+        if varying_weights
+        else "Constant weights reduce recovery to mean posterior mass on the true cell."
+    )
+    return " ".join(
+        (
+            weighting,
+            decision(resolved),
+            decision(unresolved),
+            "This synthetic scheduling comparison provides no operational recommendation.",
+        )
+    )
+
+
 def run_and_write_mission_collection(config_path, observations_path, out_path):
     import json
     from pathlib import Path
@@ -210,20 +239,21 @@ def run_and_write_mission_collection(config_path, observations_path, out_path):
             "pragmatic": float(r.pragmatic_recovery),
             "random": float(r.random_recovery),
             "efe_beats_pragmatic": bool(r.efe_beats_pragmatic),
+            "efe_beats_random": bool(r.efe_beats_random),
+            "budget": r.budget,
         }
 
+    support = mission_support(sequence, mission)
+    resolved, unresolved = regime(True), regime(False)
     payload = {
         "schema": MISSION_COLLECTION_SCHEMA,
         "source": source,
         "mission_cells": sorted(mission),
-        "resolved": regime(True),
-        "unresolved": regime(False),
-        "caveat": (
-            "Mission-weighted recovery under EFE / epistemic / pragmatic / random tasking, on the "
-            "synthetic generator. The epistemic term does not clear the configured meaningful-improvement "
-            "margin over pure mission-pragmatic tasking on the expanded benchmark, including the weak-dynamics "
-            "comparison. An abstract budgeted-inference study, not an operational tasking policy for any real system."
-        ),
+        **support,
+        "pragmatic_margin": MEANINGFUL_RECOVERY_DELTA,
+        "resolved": resolved,
+        "unresolved": unresolved,
+        "caveat": _mission_caveat(resolved, unresolved, support["effective_weighting"]),
     }
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)

@@ -19,6 +19,27 @@ from ..multiplicity_ledger import comparison_group_counts
 from .common import _clean_label
 
 
+def _decision_totals(rows: list[dict], counts: dict[str, int]) -> list[int | str]:
+    """Keep threshold counts distinct from the decisions that also require a gate."""
+
+    def threshold(key: str) -> int | str:
+        # Some ledgers store rounded p-values only. A threshold decision at
+        # the rounding boundary cannot be reconstructed from the display.
+        if not all(isinstance(row.get(key), bool) for row in rows):
+            return "—"
+        return sum(row[key] for row in rows)
+
+    return [
+        counts["comparisons"],
+        threshold("raw_below_alpha"),
+        counts["individual"],
+        threshold("holm_meets_threshold"),
+        counts["holm"],
+        threshold("bh_meets_threshold"),
+        counts["bh"],
+    ]
+
+
 def _multiplicity_ledger(
     summary: dict[str, object], path: Path, palette: dict[str, str]
 ) -> None:
@@ -54,11 +75,15 @@ def _multiplicity_ledger(
         "Directional comparisons across one test family", fontweight="bold", y=0.985
     )
     ax = fig.add_subplot(gs[1])
-    columns = ["comparisons", "individual", "holm", "bh"]
+    columns = ["Tests", "Raw", "Gate", "Holm", "Holm + gate", "BH", "BH + gate"]
 
     def line(i, title, items, bold=False):
         y = 1 - i / (len(keys) + 1)
-        for x, text in zip([-0.10, 0.46, 0.64, 0.82, 0.97], [title, *items]):
+        for x, text in zip(
+            [-0.10, 0.23, 0.33, 0.43, 0.54, 0.69, 0.83, 0.96],
+            [title, *items],
+            strict=True,
+        ):
             header.text(
                 x,
                 y,
@@ -70,7 +95,7 @@ def _multiplicity_ledger(
                 fontweight="bold" if bold else "normal",
             )
 
-    line(0, "Group", ["Tests", "Individual", "Holm", "BH"], True)
+    line(0, "Group", columns, True)
     ordered = []
     mids = []
     letters = []
@@ -85,7 +110,7 @@ def _multiplicity_ledger(
         line(
             i,
             letter + "   " + names.get(k, k.replace("_", " ")),
-            [counts[k][c] for c in columns],
+            _decision_totals(group, counts[k]),
         )
         mids.append(start + (len(group) - 1) / 2)
         letters.append(letter)
@@ -94,7 +119,13 @@ def _multiplicity_ledger(
     line(
         len(keys) + 1,
         "All comparisons",
-        [sum(x[c] for x in counts.values()) for c in columns],
+        _decision_totals(
+            ordered,
+            {
+                key: sum(group[key] for group in counts.values())
+                for key in ("comparisons", "individual", "holm", "bh")
+            },
+        ),
         True,
     )
     for i in (0.5, len(keys) + 0.5):
@@ -167,7 +198,8 @@ def _multiplicity_ledger(
     header.text(
         0.45,
         -0.24,
-        f"Individual = source gate passed     ·     Holm α = {alpha:g}     ·     BH q = {q:g}",
+        f"Raw p < {alpha:g}    ·    Gate = individual clearance    ·    "
+        f"Holm p ≤ {alpha:g}    ·    BH p ≤ {q:g}",
         transform=header.transAxes,
         ha="center",
         fontsize=SMALL_LABEL_FONT_SIZE,
