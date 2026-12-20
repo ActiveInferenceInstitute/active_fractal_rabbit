@@ -100,7 +100,7 @@
     text("headline", name + " across the full family of " + all.length + " tests. " +
       breakdown(primary) + " primary comparisons and " + breakdown(diagnostics) + " diagnostics clear.");
     const visible = {all, primary, diagnostic: diagnostics}[scope];
-    text("count", breakdown(visible) + " shown clear");
+    text("count", "Cleared in view · " + breakdown(visible));
     const root = get("matrix");
     root.replaceChildren();
     let initial;

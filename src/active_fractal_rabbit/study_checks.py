@@ -21,6 +21,7 @@ from .factorial_pymdp import (
     FACTORIAL_PYMDP_SCHEMA,
     FACTORIAL_STATE_VALIDATION_MAX_STEPS,
     FULL_POLICY_MODE,
+    _report_target,
     STATE_TRANSITION_POLICY_MODE,
 )
 from .multiplicity_ledger import (
@@ -296,7 +297,7 @@ def _factorial(data: dict) -> None:
         name = row["model"]
         implemented = _flag(row, "implemented")
         if name in ("reference_filter", "single_factor_pymdp"):
-            _expect(row, prediction_target=f"joint report ({len(single)} modalities)")
+            _expect(row, prediction_target=_report_target(tuple(single)))
             if row["mean_predictive_loss"] is not None:
                 _number(row["mean_predictive_loss"], name, 0)
             if row["n_scored_steps"] is not None:
