@@ -137,7 +137,7 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
         ("empirical validity",),
     ),
     "sparsity_recovery": VisualExpectation(
-        "Show recovery degradation under deterministic report thinning.",
+        "Compare recovery and resampling variability under deterministic report thinning.",
         "Sparsity analysis rows over achieved subsample fractions.",
         "Recovery and uncertainty curves by sparsity level.",
         ("sparsity_analysis.json", "subsamples"),
