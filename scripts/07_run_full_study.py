@@ -1,4 +1,4 @@
-"""Orchestrate the full study: fixture and/or real external FractalRabbit lanes.
+"""Orchestrate synthetic FractalRabbit fixture and external simulator studies.
 
 Stage order per lane keeps the documented artifact contract: the external lane
 writes its figures to ``output/figures_external/`` so the canonical fixture
@@ -534,29 +534,28 @@ def main() -> int:
         stage("fixture:cover_art", lambda: render_cover_art(ROOT))
         stage("fixture:visual_claim_audit", lambda: write_visual_claim_audit(ROOT))
 
-    stage("manuscript_variables", lambda: write_variables(ROOT))
-    stage(
-        "variable_provenance",
-        lambda: verify_token_provenance(
-            ROOT / "output" / "data" / "manuscript_variable_provenance.json"
-        ),
-    )
-    stage("challenge_pack", lambda: build_open_challenge_pack(ROOT))
-    stage("eval_contract", _check_eval_contract)
-    stage("claim_audit", lambda: write_claim_audit(ROOT))
-    # The release manifest is deliberately deferred until after the sibling
-    # template has rendered PDF and HTML. Building it here used to certify a
-    # pre-render bundle whose embedded cover could already be stale.
-    stage(
-        "release_manifest_deferred",
-        lambda: {
-            "required_analysis_paths": len(
-                REQUIRED_ANALYSIS_PATHS if args.lane != "external" else ()
+        # These stages depend on the fixture run and its canonical figure registry.
+        stage("manuscript_variables", lambda: write_variables(ROOT))
+        stage(
+            "variable_provenance",
+            lambda: verify_token_provenance(
+                ROOT / "output" / "data" / "manuscript_variable_provenance.json"
             ),
-            "next": "scripts/29_finalize_publication_package.py after template render",
-        },
-    )
-    stage("claim_ledger_artifacts", lambda: verify_claim_ledger_artifacts(ROOT))
+        )
+        stage("challenge_pack", lambda: build_open_challenge_pack(ROOT))
+        stage("eval_contract", _check_eval_contract)
+        stage("claim_audit", lambda: write_claim_audit(ROOT))
+        # The release manifest is deliberately deferred until after the sibling
+        # template has rendered PDF and HTML. Building it here used to certify a
+        # pre-render bundle whose embedded cover could already be stale.
+        stage(
+            "release_manifest_deferred",
+            lambda: {
+                "required_analysis_paths": len(REQUIRED_ANALYSIS_PATHS),
+                "next": "scripts/29_finalize_publication_package.py after template render",
+            },
+        )
+        stage("claim_ledger_artifacts", lambda: verify_claim_ledger_artifacts(ROOT))
 
     _report(stages)
     return 0
