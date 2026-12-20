@@ -287,14 +287,12 @@ def audit_claims(
                 marker in record["text"].lower() for marker in family.manuscript_markers
             )
         ]
+        # A filename in another row can name a family without making its
+        # claim. Check prose for coverage and keep evidence checks separate.
         ledger_hits = [
             row
             for row in ledger_rows
-            if any(
-                marker
-                in f"{row['claim']} {row['evidence_type']} {row['source']}".lower()
-                for marker in family.ledger_markers
-            )
+            if any(marker in row["claim"].lower() for marker in family.ledger_markers)
         ]
         missing_terms = [
             term
