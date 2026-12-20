@@ -9,8 +9,7 @@ tests, figures, or manuscript requires it.
 The pinned FractalRabbit commit's Maven build targets **JDK 21**; the lane also
 needs **Maven** and **git**. A saved `output/runs/fractalrabbit_external/`
 directory and toolchain availability do not by themselves establish current
-qualified completion. When the toolchain is absent, the lane is skipped with
-an explicit, named reason rather than failing silently:
+qualified completion. On macOS, install the build tools with Homebrew.
 
 ```bash
 brew install openjdk@21 maven
@@ -25,22 +24,40 @@ subprocess.
 
 `scripts/00_preflight.py` reports the toolchain state, and
 `active_fractal_rabbit.preflight.external_lane_status()` returns a readiness
-boolean plus explicit human-readable reasons. The marked integration test and
-the fixture-versus-external comparison test skip with those exact reasons when
-the lane is unavailable — a skipped external test always names the missing
-tool or Java version, never silently passes.
+boolean plus explicit human-readable reasons. The marked build test skips
+when the toolchain is unavailable and reports the reason. The tensor comparison
+test checks for saved summaries and identifies any missing input. The study
+driver exits with code 2 if an external-only run lacks its toolchain. For
+`--lane both`, the default external configuration also requires that toolchain.
+Setting `robustness.stop_on_external_unavailable` to `false` allows that command
+to continue with the fixture study alone.
 
 ## External and Full-Study Commands Stay Lane-Qualified
 
-The one-command path is the full-study orchestrator, which runs the external
-lane (prepare, pipeline, resimulating sweep, figures to `output/figures_external/`)
-and the fixture lane, then regenerates variables and the release manifest:
+The simulator study writes the base run, additional realizations and
+sensitivity sweep under `output/runs/` by default. It writes figures to
+`output/figures_external/` and leaves the fixture manuscript variables,
+challenge pack and audits untouched.
+
+```bash
+uv run python scripts/07_run_full_study.py --lane external
+```
+
+The combined study regenerates the manuscript variables and audits after
+running both lanes.
 
 ```bash
 uv run python scripts/07_run_full_study.py --lane both
 ```
 
-The manual path:
+The manuscript status token `EXTERNAL_RUN_STATUS` reports whether retained
+external metrics are available. Check the execution receipt and this run's
+stage report before attributing those metrics to the current invocation.
+After the [template render](quickstart.md#template-rendering-happens-from-the-sibling-checkout),
+run `uv run python scripts/29_finalize_publication_package.py` in this project
+to create and verify the release manifest.
+
+For just the base run, prepare the simulator and run the pipeline directly.
 
 ```bash
 uv run python scripts/01_prepare_fractalrabbit.py --config configs/fractalrabbit_external.yaml
