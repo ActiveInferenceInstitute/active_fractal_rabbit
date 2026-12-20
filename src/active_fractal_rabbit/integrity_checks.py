@@ -62,6 +62,7 @@ def validate_integrity(data: dict) -> None:
     """Reject partial, stale or contradictory integrity results."""
     _expect(data, schema=POISONING_ROBUSTNESS_SCHEMA)
     _expect(data, status="completed", protocol="reported_prefix_v1", mid_rate=1 / 6)
+    _require(_number(data.get("smoothing"), "smoothing") > 0, "invalid smoothing")
     _require(type(data["n_scored"]) is int and data["n_scored"] > 3, "invalid n_scored")
     _require(type(data["n_null"]) is int and data["n_null"] > 0, "invalid n_null")
     seeds = data["seed_order"]
@@ -119,6 +120,18 @@ def validate_integrity(data: dict) -> None:
                 empirical_tail_fraction=k / n_null,
                 p_value=(k + 1) / (n_null + 1),
             )
+            # In ascending order the last k draws are at least the real AUC.
+            # Linear p95 may land on either side when its two ranks straddle
+            # the first such draw. Otherwise its side is determined.
+            rank = 95 * (n_null - 1)
+            lower, upper = rank // 100, (rank + 99) // 100
+            first_exceedance = n_null - k
+            _require(
+                lower < first_exceedance
+                if null[mode]["gate_passed"]
+                else upper >= first_exceedance,
+                f"{role} {mode} null_exceedances contradict null_p95",
+            )
         _expect(
             power,
             seed=seeds[0],
@@ -130,6 +143,10 @@ def validate_integrity(data: dict) -> None:
             real = _number(control["real_auc"], "real_auc", 0, 1)
             threshold = _number(control["null_p95"], "null_p95", 0, 1)
             _expect(control, gate_passed=real > threshold)
+        _require(
+            power["real_auc"] >= null["teleport"]["real_auc"],
+            f"{role} positive spike reduced teleport AUC",
+        )
         for name, decision in _decisions(per_mode, null, power).items():
             if isinstance(decision, (str, bool)):
                 _expect(protocol, **{name: decision})

@@ -58,7 +58,9 @@ $$
 = -\log \widehat{P}_{i-1}(s_i \mid s_{i-1}),
 $$ {#eq:markov-surprise}
 
-and reports both AUC and operating-point metrics so separability is not summarized by area alone. Finally, result-critical manuscript tokens are bound to source artifacts by a provenance tuple
+and reports both AUC and operating-point metrics. The comparator expresses the configured decimal pseudocount and observed counts in common integer units before division. Equal conditional probabilities then yield identical surprise scores. A tied positive–negative pair contributes half credit to AUC.
+
+Finally, result-critical manuscript tokens are bound to source artifacts by a provenance tuple
 
 $$
 \pi_k = (k, p_k, \eta_k, h_k, v_k),

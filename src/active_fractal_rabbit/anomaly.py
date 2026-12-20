@@ -66,10 +66,15 @@ def novelty_baseline(cells: np.ndarray, first: np.ndarray) -> np.ndarray:
 
 
 def detection_auc(score: np.ndarray, labels: np.ndarray, mask: np.ndarray) -> float:
-    """Mann-Whitney AUC: probability a positive scores above a negative."""
+    """Return Mann-Whitney AUC for binary labels, giving ties half credit."""
 
     s = np.asarray(score)[mask]
     y = np.asarray(labels)[mask]
+    if y.dtype != np.bool_:
+        if not np.all((y == 0) | (y == 1)):
+            raise ValueError("scored labels must be binary")
+        # Integer arrays would select rank positions instead of class members.
+        y = y.astype(bool)
     n_pos = int(np.sum(y))
     n_neg = int(y.size - n_pos)
     if n_pos == 0 or n_neg == 0:
