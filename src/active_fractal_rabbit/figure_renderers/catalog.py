@@ -297,10 +297,9 @@ def _captions(
         ),
         "sparsity_recovery": (
             "Source sparsity_analysis.json subsamples each traveller's reports and re-estimates both the full model and "
-            "the deep-latent no-location model at each sparsity level. Mean true-cell posterior mass prices direct "
-            "location evidence, while entropy and pymdp variational free energy show how uncertainty and closed-loop "
-            "cost change as sequences lengthen. These fixture-lane measurements separate filter recovery from "
-            "policy-induced prior divergence and are not empirical claims."
+            "the location-withheld model at each density. The detail panel compares the primary estimate with "
+            "the mean and range of additional subsamples from the same synthetic fixture. The primary estimate "
+            "can lie outside this range. The lower panel compares posterior entropy and pymdp variational free energy."
         ),
         "calibration": (
             "Source calibration.json decomposes predictive fit, confidence, and null-relative recovery for both inference "

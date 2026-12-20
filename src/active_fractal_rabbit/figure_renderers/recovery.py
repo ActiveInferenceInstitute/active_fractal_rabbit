@@ -96,8 +96,20 @@ def _sparsity_recovery(
         )
     ordered = sorted(levels, key=lambda item: float(item["mean_reports_per_traveller"]))
     x = [float(item["mean_reports_per_traveller"]) for item in ordered]
-    fig, axes = plt.subplots(
-        2, 1, figsize=(9.4, 6.2), sharex=True, constrained_layout=True
+    fig = plt.figure(figsize=(10.6, 7.5), constrained_layout=True)
+    grid = fig.add_gridspec(2, 2, height_ratios=(1.25, 1))
+    axes = [fig.add_subplot(grid[0, 0]), fig.add_subplot(grid[1, :])]
+    detail = fig.add_subplot(grid[0, 1])
+    primary = [float(item["latent_mean_mass_on_true_cell"]) for item in ordered]
+    for axis in (*axes, detail):
+        axis.set_xlabel("mean reports per traveller")
+        if len(x) <= 5:
+            axis.set_xticks(x)
+        axis.grid(True, linewidth=0.4, alpha=0.3)
+    detail.set_title("Location withheld · detail")
+    detail.set_ylabel("mass on true cell")
+    detail.plot(
+        x, primary, marker="s", color=palette["purple"], label="primary subsample"
     )
     axes[0].plot(
         x,
@@ -106,56 +118,38 @@ def _sparsity_recovery(
         marker="o",
         label="full model (location observed)",
     )
-    # Subsample-resampling robustness band around the deep-latent reference curve
-    # (min-max across independent subsamples at each fraction, clipped to [0,1]).
-    # A robustness spread over this one fixture, NOT an inferential CI; it
-    # collapses to a point at the densest level by construction.
-    if all("latent_mean_mass_subsample_min" in item for item in ordered):
-        band_lo = np.clip(
-            [float(item["latent_mean_mass_subsample_min"]) for item in ordered],
-            0.0,
-            1.0,
-        )
-        band_hi = np.clip(
-            [float(item["latent_mean_mass_subsample_max"]) for item in ordered],
-            0.0,
-            1.0,
-        )
-        n_seeds = int(ordered[0].get("n_subsample_seeds", 0))
-        axes[0].fill_between(
+    # Keep the primary sample outside the resampling estimator. Its point
+    # can fall outside the range of the additional independent draws.
+    if all("latent_mean_mass_subsample_mean" in item for item in ordered):
+        means = [float(item["latent_mean_mass_subsample_mean"]) for item in ordered]
+        lo = [float(item["latent_mean_mass_subsample_min"]) for item in ordered]
+        hi = [float(item["latent_mean_mass_subsample_max"]) for item in ordered]
+        n = int(ordered[0]["n_subsample_seeds"])
+        detail.fill_between(
             x,
-            band_lo,
-            band_hi,
+            lo,
+            hi,
             color=palette["orange"],
-            alpha=0.20,
-            zorder=1,
-            label=f"deep-latent subsample range ({n_seeds} resamples, not a CI)",
+            alpha=0.22,
+            label=f"range of {n} resamples",
         )
+        detail.plot(
+            x,
+            means,
+            "o--",
+            color=palette["red"],
+            markerfacecolor="white",
+            label="resample mean",
+        )
+    detail.margins(y=0.22)
+    detail.legend(loc="best", fontsize=LEGEND_FONT_SIZE)
     axes[0].plot(
-        x,
-        [float(item["latent_mean_mass_on_true_cell"]) for item in ordered],
-        color=palette["orange"],
-        marker="s",
-        label="deep-latent reference filter",
-    )
-    axes[0].plot(
-        x,
-        [float(item["pymdp_latent_mean_mass_on_true_cell"]) for item in ordered],
-        color=palette["purple"],
-        marker="^",
-        linestyle="--",
-        # The pymdp deep-latent recovery reuses the matched reference posterior
-        # after the sentinel agreement check, so this curve is identical to the
-        # reference filter by construction (it overplots it). Say so in the label
-        # so the overlap reads as a validation overlay, not an independent
-        # closed-loop recovery curve.
-        label="deep-latent pymdp agent (matched to reference by construction)",
+        x, primary, color=palette["purple"], marker="s", label="location withheld"
     )
     axes[0].set_ylabel("mass on true cell")
-    axes[0].set_ylim(0, 1.02)
-    axes[0].set_title("Ground-truth recovery vs report sparsity")
-    axes[0].grid(True, linewidth=0.4, alpha=0.3)
-    axes[0].legend(loc="best", fontsize=LEGEND_FONT_SIZE)
+    axes[0].set_ylim(0, 1.04)
+    axes[0].set_title("Direct cell evidence")
+    axes[0].legend(loc="center", fontsize=LEGEND_FONT_SIZE)
     axes[1].plot(
         x,
         [float(item["latent_mean_posterior_entropy"]) for item in ordered],
@@ -171,12 +165,10 @@ def _sparsity_recovery(
         linestyle="--",
         label="pymdp mean VFE (nats)",
     )
-    axes[1].set_xlabel("mean reports per traveller")
     axes[1].set_ylabel("nats")
-    axes[1].set_title("Uncertainty diagnostics across sparsity levels")
-    axes[1].grid(True, linewidth=0.4, alpha=0.3)
+    axes[1].set_title("Uncertainty across report densities")
     axes[1].legend(loc="best", fontsize=LEGEND_FONT_SIZE)
-    fig.suptitle("Sparsity analysis: latent-state inference under sporadic observation")
+    fig.suptitle("Cell recovery under report thinning")
     fig.savefig(path)
     plt.close(fig)
 

@@ -1,14 +1,11 @@
 """Recovery-versus-sparsity analysis for the sporadic-observation situation.
 
 FractalRabbit's premise is that trajectories are seen only through sparse,
-irregular reports. The operative analytic question is therefore not whether
-latent state can be inferred from dense data, but how inference quality
-degrades as reports thin out. This lane measures that directly: each
-traveller's reports are deterministically subsampled to a fraction of the
-full set, the full and deep-latent (no location modality) models are
-re-estimated at every level, and both are scored against the exact
-ground-truth cell. The pymdp agent runs on the deep-latent model at every
-level so its variational free energy is observable as evidence thins.
+irregular reports. This analysis varies the fraction of retained reports
+per traveller. Both the full and location-withheld models are re-estimated
+at every level and scored against the exact cell. The primary estimate
+and independent resamples use separate random draws. Sentinel updates
+check matched-prior state inference at each density.
 
 All numbers are fixture-lane software measurements over synthetic data.
 """
@@ -80,7 +77,7 @@ def run_sparsity_analysis(
             "sparsity analysis subsamples a checked fixture; use a fixture config"
         )
     assert config.fractalrabbit.fixture_csv is not None
-    if any(not 0.0 < fraction <= 1.0 for fraction in fractions):
+    if not fractions or any(not 0.0 < fraction <= 1.0 for fraction in fractions):
         raise ValueError("sparsity fractions must lie in (0, 1]")
     rows = parse_waypoint_csv(config.fractalrabbit.fixture_csv)
     rng = np.random.default_rng(config.seed)
@@ -165,7 +162,7 @@ def run_sparsity_analysis(
                     latent_calibration["brier"], floors["chance_floor_recovery_brier"]
                 ),
                 # Honest nulls across the ladder: how recovery skill against the
-                # tighter base-rate and persistence nulls degrades as reports thin.
+                # tighter base-rate and persistence nulls changes as reports thin.
                 "latent_brier_skill_vs_base_rate": (
                     skill_score(
                         latent_calibration["brier"],
@@ -202,8 +199,23 @@ def run_sparsity_analysis(
                 "n_subsample_seeds": len(SPARSITY_SUBSAMPLE_SEEDS),
             }
         )
+
+    def peak_reports(key: str) -> list[float]:
+        peak = max(row[key] for row in levels)
+        return [
+            float(row["mean_reports_per_traveller"])
+            for row in levels
+            if row[key] == peak
+        ]
+
+    main_peak = peak_reports("latent_mean_mass_on_true_cell")
+    resample_peak = peak_reports("latent_mean_mass_subsample_mean")
     payload = {
         "schema": SPARSITY_SCHEMA,
+        "peak_mean_reports_per_traveller": {
+            "primary": main_peak,
+            "resample_mean": resample_peak,
+        },
         "lane": "fixture",
         "seed": config.seed,
         "source_config": str(Path(config_path)),
@@ -212,19 +224,14 @@ def run_sparsity_analysis(
         "n_levels": len(levels),
         "levels": levels,
         "caveat": (
-            "Recovery-versus-sparsity curves over deterministic subsamples of the checked fixture. "
-            "They quantify how this configured model degrades as reports thin; they are software "
-            "measurements on synthetic data, not empirical mobility findings. The full-model curve "
-            "observes the true cell directly through the location modality, so its near-ceiling "
-            "recovery is a sanity bound by construction; only the deep-latent curves test genuine "
-            "inference. The per-traveller subsample keeps at least two reports, so actual_fraction "
-            "is the honest sparsity level when it diverges from the requested fraction. The pymdp lane "
-            "validates the released state updater on deterministic sentinel rows at each sparsity level; "
-            "full-row deep-latent recovery uses the matched reference posterior after that agreement check. "
-            "The deep-latent recovery band is the min-max spread of the mean mass on the true cell across "
-            f"{len(SPARSITY_SUBSAMPLE_SEEDS)} independent subsamples at the same fraction — a subsample-resampling "
-            "robustness spread over this one fixture, not an inferential or population confidence interval; at the "
-            "densest (full-report) level every subsample keeps all reports, so the band collapses to a point by construction."
+            "Each subsample changes which reports survive. Mean true-cell mass with location withheld "
+            f"peaks at {', '.join(f'{x:g}' for x in main_peak)} reports per traveller in the primary run. "
+            f"The mean over {len(SPARSITY_SUBSAMPLE_SEEDS)} independent resamples at each level peaks at "
+            f"{', '.join(f'{x:g}' for x in resample_peak)} reports per traveller. The plotted range "
+            "covers those additional draws only. It may exclude the primary estimate and conveys no "
+            "population confidence level. Each traveller retains at least two reports, so actual_fraction "
+            "records the achieved density. The pymdp check uses deterministic sentinel rows. "
+            "The full model observes the cell directly. These are synthetic measurements, not empirical mobility findings."
         ),
     }
     output = config.project_root / "output" / "runs" / "sparsity_analysis.json"

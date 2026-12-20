@@ -55,14 +55,13 @@ traveller's reports are deterministically subsampled (seeded by the root
 deep-latent models are re-estimated from scratch and scored against the exact
 ground-truth cell, and the pymdp lane validates the released state updater on
 deterministic sentinel rows at each sparsity level rather than running a full
-deep-latent agent pass. The result is a recovery-versus-sparsity curve rather
-than a single operating point — and the curve's direction is read from the
-artifact, not assumed: under this deterministic subsampling the deep-latent
-recovery mass does not fall monotonically as reports thin (densest-level mean
-mass on the true cell {{SPARSITY_DENSEST_LATENT_MASS}} against
-{{SPARSITY_SPARSEST_LATENT_MASS}} at the sparsest level, which currently
-scores highest), so the lane measures how sparsity reprices the available
-evidence rather than demonstrating degradation.
+deep-latent agent pass. Mean mass on the true cell changes from
+{{SPARSITY_DENSEST_LATENT_MASS}} with all reports to
+{{SPARSITY_SPARSEST_LATENT_MASS}} at the sparsest level. The intervening
+levels matter because this curve is nonmonotonic. The primary subsample
+at each density and the average over additional subsamples can rank the
+levels differently. The additional runs vary which reports survive within
+one fixture, so their range describes sensitivity to that choice.
 
 ## Holdout Scoring Remains Additive Under Fixed Discretization {#sec:closed-loop-holdout}
 
