@@ -1,12 +1,10 @@
 from __future__ import annotations
 
-import importlib
 import sys
 from pathlib import Path
 
+from active_fractal_rabbit import study as full_study
 from active_fractal_rabbit.types import PipelineResult
-
-full_study = importlib.import_module("scripts.07_run_full_study")
 
 
 def test_external_lane_unavailable_policy_blocks_final_both_run() -> None:

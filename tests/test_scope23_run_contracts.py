@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 import json
 import sys
 from dataclasses import replace
@@ -15,12 +14,12 @@ from active_fractal_rabbit.config import load_config
 from active_fractal_rabbit.fractal_dimension import run_fractal_dimension_sweep
 from active_fractal_rabbit.fractalrabbit import parse_waypoint_csv
 from active_fractal_rabbit.negative_controls import run_negative_controls
+from active_fractal_rabbit import study as full_study
 from active_fractal_rabbit.types import PipelineResult
 
 ROOT = Path(__file__).resolve().parents[1]
 SMALL = ROOT / "data/fixtures/fractalrabbit_sample.csv"
 LARGE = ROOT / "data/fixtures/fractalrabbit_sample_large.csv"
-full_study = importlib.import_module("scripts.07_run_full_study")
 
 
 def _config(tmp_path, *, engine="reference", fixture=SMALL):
