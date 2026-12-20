@@ -22,7 +22,7 @@ before creating any jobs. [Cutover PR](https://github.com/ActiveInferenceInstitu
 
 Contributors still run the GNN gate on the exact PR head and use the
 source-bound local result. The project guide documents the local context
-`gnn conformance (local)`, the GitVault receipt and publication procedure,
+`gnn conformance (local)`, the local test receipt and publication procedure,
 and the optional hosted check. [Local GNN gate](../../README.md#required-local-gnn-check)
 
 ## Blocked And Unblocked Conditions
@@ -34,7 +34,7 @@ configure any enforced check. The intended context for the offline gate is
 ## Implementation Scope
 
 If an administrator enables the local context, confirm that it appears in the
-effective `main` rules. Use the existing GitVault procedure for submitting the
+effective `main` rules. Use the documented GitHub procedure for submitting the
 source-bound result and verify that GitHub lists the context among the passing
 required checks on the same PR head. [Publication procedure](../../README.md#publish-the-local-gnn-result)
 
@@ -54,7 +54,7 @@ finding or a skipped parser test; `./run.sh docs` and
 ## Artifact And Provenance Surfaces
 
 Primary surfaces are `.github/gnn-pin.json`, `.github/GNN.md`, `README.md`,
-`docs/RUN_GUIDE.md`, the GitVault execution receipt plus the zero-skip
+`docs/RUN_GUIDE.md`, the local execution receipt plus the zero-skip
 `gnn-pytest.xml` report, and `docs/_generated/gate-timings.md`.
 
 ## Claim Boundary
