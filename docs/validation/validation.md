@@ -120,6 +120,18 @@ differences are affine in the shared logit after cancellation of its normalizer.
 Checking the endpoints rules out a better alternate cell control throughout.
 This example isolates a projection effect under a particular preference.
 
+The regression also varies all speed logits together. Let $b>0$ be a rival's
+cost above the winner at the starting preference, and let $p$ and $q$ be
+their respective speed distributions. A common logit increment $v$ changes
+the gap to $b-(p-q)^\top v$. For increments with $\max v-\min v\le s$,
+the smallest gap is $b-s\,\mathrm{TV}(p,q)$, attained by raising just the
+classes where $p_i>q_i$. Equal distributions leave the gap unchanged.
+The smallest ratio $b/\mathrm{TV}(p,q)$ across distinct distributions and
+both forecasts gives the first possible tie for the winning combination
+of cell and movement controls. The test checks every corner of the logit
+box and shows that the product forecast can switch to persistence while
+the joint choice stays fixed.
+
 ## Objective and Calibration Gates Bound Program Extensions
 
 This section records the objective-decomposition and calibration gates; the

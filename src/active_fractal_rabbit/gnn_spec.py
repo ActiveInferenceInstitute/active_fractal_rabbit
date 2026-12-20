@@ -181,8 +181,42 @@ def _parse_edges(block: str, *, source: str) -> list[tuple[str, str]]:
         match = _CONNECTION_RE.match(line)
         if match is None:
             raise GNNSpecError(f"{source}: unparseable connection {line!r}")
-        edges.append((match.group("src"), match.group("dst")))
+        src, dst = match.group("src", "dst")
+        if match.group("op") != ">" and (src.startswith("B_") or dst.startswith("B_")):
+            raise GNNSpecError(f"{source}: transition edge must be directed: {line!r}")
+        edges.append((src, dst))
     return edges
+
+
+def _transition_dependencies(
+    edges: list[tuple[str, str]], factors: list[str], *, source: str
+) -> dict[str, list[str]]:
+    """Bind each transition to its control, next state and ordered parents."""
+
+    parents: dict[str, list[str]] = {name: [] for name in factors}
+    # Equal axis sizes cannot establish which control or target a tensor uses.
+    required = {(f"u_{name}", f"B_{name}") for name in factors}
+    required.update((f"B_{name}", f"s_{name}") for name in factors)
+    for src, dst in edges:
+        if (src, dst) in required:
+            required.remove((src, dst))
+        elif src.startswith("s_") and dst.startswith("B_"):
+            parent, target = src[2:], dst[2:]
+            if parent not in parents or target not in parents:
+                raise GNNSpecError(
+                    f"{source}: unknown factor in transition edge {src}>{dst}"
+                )
+            if parent in parents[target]:
+                raise GNNSpecError(f"{source}: duplicate transition edge {src}>{dst}")
+            parents[target].append(parent)
+        elif src.startswith("B_") or dst.startswith("B_"):
+            raise GNNSpecError(
+                f"{source}: unexpected or duplicate transition edge {src}>{dst}"
+            )
+    if required:
+        missing = ", ".join(f"{src}>{dst}" for src, dst in sorted(required))
+        raise GNNSpecError(f"{source}: missing transition edge(s): {missing}")
+    return parents
 
 
 def _positive_int(token: str, *, context: str) -> int:
@@ -275,8 +309,9 @@ def parse_spec_file(path: str | Path) -> "GenerativeModelSpec":
     factor_index = {name: index for index, name in enumerate(factor_names)}
     factor_var = {f"s_{name}": name for name in factor_names}
     a_deps: dict[str, list[str]] = {name: [] for name in observation_names}
-    b_deps: dict[str, list[str]] = {name: [] for name in factor_names}
-    for src, dst in _parse_edges(sections["Connections"], source=source):
+    edges = _parse_edges(sections["Connections"], source=source)
+    b_deps = _transition_dependencies(edges, factor_names, source=source)
+    for src, dst in edges:
         factor = factor_var.get(src)
         if factor is None:
             continue
@@ -284,10 +319,6 @@ def parse_spec_file(path: str | Path) -> "GenerativeModelSpec":
             modality = dst[2:]
             if modality in a_deps and factor not in a_deps[modality]:
                 a_deps[modality].append(factor)
-        elif dst.startswith("B_"):
-            target = dst[2:]
-            if target in b_deps and factor not in b_deps[target]:
-                b_deps[target].append(factor)
 
     for factor in factor_names:
         if factor not in control_sizes:

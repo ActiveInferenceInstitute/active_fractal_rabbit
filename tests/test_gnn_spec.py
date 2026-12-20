@@ -430,3 +430,32 @@ def test_transition_axes_follow_ordered_parent_edges(
     )
     with pytest.raises(GNNSpecError, match="transition B_cell"):
         parse_spec_file(broken)
+
+
+@pytest.mark.parametrize(
+    ("edge", "replacement"),
+    [
+        ("u_cell>B_cell", ""),
+        ("B_cell>s_cell", ""),
+        ("u_cell>B_cell", "u_movement_mode>B_cell"),
+        ("B_movement_mode>s_movement_mode", "B_movement_mode>s_cognitive_proxy_mode"),
+        ("u_cell>B_cell", "u_cell>B_cell\nu_cell>B_cell"),
+        ("B_cell>s_cell", "B_cell>s_cell\nB_cell>s_cell"),
+        ("s_cell>B_cell", "s_cell>B_cell\ns_cell>B_cell"),
+        ("s_cell>B_cell", "s_cell>B_cell\ns_unknown>B_cell"),
+        ("s_cell>B_cell", "s_cell>B_cell\ns_cell>B_unknown"),
+        ("u_cell>B_cell", "u_cell-B_cell"),
+        ("B_cell>s_cell", "B_cell-s_cell"),
+        ("s_cell>B_cell", "s_cell-B_cell"),
+    ],
+)
+def test_transition_edges_must_bind_directed_parents_control_and_target(
+    tmp_path: Path, edge: str, replacement: str
+) -> None:
+    broken = _break_spec(
+        "factorial_latent_mode",
+        tmp_path,
+        lambda source: source.replace(edge, replacement, 1),
+    )
+    with pytest.raises(GNNSpecError, match="transition edge"):
+        parse_spec_file(broken)
