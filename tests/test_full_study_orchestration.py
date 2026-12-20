@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+import sys
 from pathlib import Path
 
 from active_fractal_rabbit.types import PipelineResult
@@ -36,6 +37,57 @@ def test_external_lane_unavailable_policy_allows_fixture_development() -> None:
         )
         is None
     )
+
+
+def test_external_only_stops_before_fixture_publication(
+    repo_sandbox, monkeypatch, capsys
+):
+    monkeypatch.setattr(full_study, "ROOT", repo_sandbox)
+    monkeypatch.setattr(sys, "argv", ["07_run_full_study.py", "--lane", "external"])
+    monkeypatch.setattr(full_study, "print_preflight", lambda: None)
+    monkeypatch.setattr(full_study, "external_lane_status", lambda: (True, []))
+    config_path = repo_sandbox / "configs/fractalrabbit_external.yaml"
+    config = full_study.load_config(config_path)
+    runs = []
+    sweeps = []
+    figures = []
+
+    def record_run(run_config, path):
+        assert path == config_path
+        runs.append(run_config.run_id)
+        output = run_config.output_dir
+        return PipelineResult(
+            run_config.run_id,
+            path,
+            output,
+            output / "observations.csv",
+            {},
+            None,
+            (),
+            {},
+            {},
+        )
+
+    monkeypatch.setattr(full_study, "run_pipeline", record_run)
+    monkeypatch.setattr(full_study, "run_replicated_sensitivity", sweeps.append)
+    monkeypatch.setattr(
+        full_study,
+        "generate_figures",
+        lambda source, target: figures.append((source, target)),
+    )
+
+    assert full_study.main() == 0
+    assert runs[0] == config.run_id
+    assert len(runs) == 1 + len(
+        config.robustness.external_realization_fractal_dimensions
+    )
+    assert sweeps == [config_path]
+    assert figures == [(config.output_dir, repo_sandbox / "output/figures_external")]
+    assert not (repo_sandbox / "output/data").exists()
+    report = capsys.readouterr().out
+    assert "external:figures" in report
+    assert "manuscript_variables" not in report
+    assert "claim_ledger_artifacts" not in report
 
 
 def test_scope23_contract_external_path_uses_completed_result_only(

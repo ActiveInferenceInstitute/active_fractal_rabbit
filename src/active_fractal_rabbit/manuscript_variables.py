@@ -1396,9 +1396,9 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         ),
         "FIG_CAPTION_SPARSITY_RECOVERY": _caption(entries, "sparsity_recovery"),
         "EXTERNAL_RUN_STATUS": (
-            "completed on this host with the pinned upstream build"
+            "retained external metrics present"
             if external_metrics
-            else "not yet executed on this host"
+            else "no retained external metrics available"
         ),
         "EXTERNAL_OBSERVATION_COUNT": _fmt_optional(external_metrics, "n_observations"),
         "EXTERNAL_TRAVELLER_COUNT": _fmt_optional(external_metrics, "n_travellers"),

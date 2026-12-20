@@ -89,7 +89,9 @@ semantics the reader does not check. The active release and source revision
 are recorded in [the machine-readable pin](../.github/gnn-pin.json). See
 [the conformance pointer](../.github/GNN.md) for the hosted
 `gnn conformance (pinned)` job and the local result's
-`gnn conformance (local)` commit status. See the
+`gnn conformance (local)` commit status. For a pull request, use the
+[clean checkout and receipt procedure](../README.md#required-local-gnn-check)
+to bind the run to the tested commit before publishing with GitHub CLI. See the
 [status context record](todo/required-gnn-status-context-alignment.md) for the
 observed GitHub rules and pending enforcement decision.
 

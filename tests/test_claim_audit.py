@@ -96,6 +96,8 @@ def test_claim_audit_detects_missing_high_risk_ledger_family(
         if "Factorial pymdp diagnostics expose synthetic movement/reporting factors"
         not in line
     )
+    # Incidental filenames and evidence labels cannot replace the missing claim.
+    filtered += "\n| Reports are grouped by traveller | factorial | `tests/test_factorial_pymdp.py` |"
     (tmp_path / "docs" / "validation" / "claim_ledger.md").write_text(
         filtered + "\n", encoding="utf-8"
     )
