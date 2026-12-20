@@ -24,6 +24,7 @@ from active_fractal_rabbit.inference import (
     _likelihood,
     _softmax,
     run_latent_inference,
+    run_fixed_transition_baseline,
 )
 from active_fractal_rabbit.objectives import reconstruct_prior_trace
 from active_fractal_rabbit.observations import discretize_observations
@@ -132,6 +133,12 @@ def test_mirror_filter_reproduces_production_posteriors() -> None:
 
     prior = model.D.copy()
     for idx, observation in enumerate(evidence):
+        if (
+            idx
+            and sequence.observations[idx].traveller_id
+            != sequence.observations[idx - 1].traveller_id
+        ):
+            prior = model.D.copy()
         likelihood = np.ones(model.D.size)
         for matrix, obs_index in zip(model.A, observation):
             likelihood = likelihood * matrix[obs_index, :]
@@ -145,3 +152,18 @@ def test_mirror_filter_reproduces_production_posteriors() -> None:
         chosen = int(np.argmax(production.policy_posterior[idx]))
         prior = model.B[:, :, chosen] @ posterior
         prior = prior / prior.sum()
+
+
+@pytest.mark.parametrize(
+    "filter_fn", [run_latent_inference, run_fixed_transition_baseline]
+)
+def test_each_traveller_starts_from_the_fitted_prior(filter_fn):
+    model, sequence = _model_sequence()
+    result = filter_fn(model, sequence)
+    evidence = observation_indices(model, sequence)
+    starts = np.flatnonzero(sequence.is_first_observation)
+    assert len(starts) > 1
+    for i in starts:
+        joint = _likelihood(model, evidence[i]) * model.D
+        np.testing.assert_allclose(result.posterior_states[i], joint / joint.sum())
+        assert result.predictive_loss[i] == pytest.approx(-np.log(joint.sum()))

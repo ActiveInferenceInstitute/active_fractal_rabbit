@@ -17,7 +17,7 @@ module adds the objectives a methods reviewer asks for next:
   uniform Brier score give the floors; skill = 1 - value / floor, so 1 is
   perfect, 0 is chance, negative is worse than chance.
 
-Priors are reconstructed from an inference result (initial prior ``D``, then
+Priors are reconstructed from an inference result (initial prior ``D`` per traveller, then
 the selected control's transition slice applied to the previous posterior)
 rather than re-deriving the filter recursion; a binding check refuses to
 emit numbers when the reconstruction disagrees with the lane's own recorded
@@ -48,18 +48,24 @@ def reconstruct_prior_trace(
     model: PomdpModel,
     posterior_states: np.ndarray,
     policy_posterior: np.ndarray,
+    is_first_observation: np.ndarray | None = None,
 ) -> np.ndarray:
     """Rebuild the per-step prior trace a sequential lane used.
 
-    ``prior_0 = D``; ``prior_t = normalize(B[:, :, argmax(q_pi_{t-1})] @
+    Use D at each marked trajectory start. Omitting the mask denotes a
+    single trajectory. Within a trajectory, ``prior_0 = D`` and ``prior_t = normalize(B[:, :, argmax(q_pi_{t-1})] @
     posterior_{t-1})``. This matches both the reference filter and the pymdp
     loop, which select the argmax control and propagate through ``B``.
     """
 
     n_steps = posterior_states.shape[0]
     priors = np.zeros_like(posterior_states)
-    priors[0] = model.D
-    for idx in range(1, n_steps):
+    if is_first_observation is not None and len(is_first_observation) != n_steps:
+        raise ValueError("trajectory mask length does not match the posterior trace")
+    for idx in range(n_steps):
+        if idx == 0 or (is_first_observation is not None and is_first_observation[idx]):
+            priors[idx] = model.D
+            continue
         control = int(np.argmax(policy_posterior[idx - 1]))
         propagated = model.B[:, :, control] @ posterior_states[idx - 1]
         total = float(propagated.sum())
@@ -360,7 +366,9 @@ def lane_objectives(
     binding_atol = (
         PYMDP_BINDING_ATOL if prefix.startswith("pymdp") else REFERENCE_BINDING_ATOL
     )
-    priors = reconstruct_prior_trace(model, posterior_states, policy_posterior)
+    priors = reconstruct_prior_trace(
+        model, posterior_states, policy_posterior, sequence.is_first_observation
+    )
     decomposition = per_modality_losses(
         model, sequence, priors, predictive_loss, binding_atol=binding_atol
     )

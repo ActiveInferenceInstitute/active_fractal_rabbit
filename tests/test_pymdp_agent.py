@@ -72,6 +72,10 @@ def test_pymdp_matched_prior_inference_agrees_with_exact_bayes() -> None:
     )
 
     assert result.metrics["pymdp_exact_inference_max_abs_delta"] < 1e-5
+    first = sequence.is_first_observation
+    np.testing.assert_allclose(
+        result.predictive_loss[first], reference.predictive_loss[first], atol=1e-5
+    )
     # the closed loops legitimately diverge (different action selection); both recorded
     assert "pymdp_reference_max_abs_posterior_delta" in result.metrics
     assert result.posterior_states.shape == reference.posterior_states.shape
@@ -99,6 +103,20 @@ def test_pymdp_validation_indices_bound_trace_without_changing_model() -> None:
         validation_indices=(0, 3, 5),
     )
 
+    # Row 4 is the start of the second trajectory and was not selected.
+    # Row 5 must still start from D, with no transition across travellers.
+    likelihood = np.prod(
+        [
+            matrix[index]
+            for matrix, index in zip(
+                model.A, observation_indices(model, sequence)[5], strict=True
+            )
+        ],
+        axis=0,
+    )
+    assert result.predictive_loss[-1] == pytest.approx(
+        -np.log(likelihood @ model.D), abs=1e-5
+    )
     assert result.posterior_states.shape[0] == 3
     assert result.metrics["pymdp_source_observation_rows"] == float(
         len(sequence.observations)

@@ -70,7 +70,10 @@ def test_marginal_loss_never_exceeds_joint_loss_per_step() -> None:
     model, sequence = _model_sequence()
     inference = run_latent_inference(model, sequence)
     priors = reconstruct_prior_trace(
-        model, inference.posterior_states, inference.policy_posterior
+        model,
+        inference.posterior_states,
+        inference.policy_posterior,
+        sequence.is_first_observation,
     )
     evidence = observation_indices(model, sequence)
     for idx, observation in enumerate(evidence):
@@ -106,7 +109,10 @@ def test_per_modality_split_certified_term_by_term() -> None:
     model, sequence = _model_sequence()
     inference = run_latent_inference(model, sequence)
     priors = reconstruct_prior_trace(
-        model, inference.posterior_states, inference.policy_posterior
+        model,
+        inference.posterior_states,
+        inference.policy_posterior,
+        sequence.is_first_observation,
     )
     decomposition = per_modality_losses(
         model, sequence, priors, inference.predictive_loss
