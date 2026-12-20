@@ -37,7 +37,9 @@ def main() -> int:
     except FractalRabbitUnavailable as exc:
         print(f"FractalRabbit unavailable: {exc}", file=sys.stderr)
         return 2
-    print(f"prepared {build.jar_path} commit={build.commit} tree={build.tree} sha256={build.jar_sha256}")
+    print(
+        f"prepared {build.jar_path} commit={build.commit} tree={build.tree} sha256={build.jar_sha256}"
+    )
     return 0
 
 

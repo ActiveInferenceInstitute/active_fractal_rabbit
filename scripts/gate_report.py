@@ -55,7 +55,9 @@ def arms() -> list[str]:
 
 def _evidence(arm: str, output: str) -> str:
     if arm == "lint":
-        return "ruff: no findings" if "Found" not in output else "ruff reported findings"
+        return (
+            "ruff: no findings" if "Found" not in output else "ruff reported findings"
+        )
     if arm.startswith("test"):
         parts: list[str] = []
         for pattern, label in (
@@ -97,7 +99,9 @@ def _worktree_state() -> str:
     )
     if result.returncode != 0:
         return "worktree state unknown"
-    return "worktree clean" if not result.stdout.strip() else "worktree has local changes"
+    return (
+        "worktree clean" if not result.stdout.strip() else "worktree has local changes"
+    )
 
 
 def _commit() -> str:
@@ -160,7 +164,9 @@ def render(rows: list[tuple[str, int, float, str]]) -> str:
         "| --- | --- | --- | --- | --- |",
     ]
     for arm, code, elapsed, evidence in rows:
-        lines.append(f"| `{arm}` | `./run.sh {arm}` | {code} | {elapsed:.2f} | {evidence} |")
+        lines.append(
+            f"| `{arm}` | `./run.sh {arm}` | {code} | {elapsed:.2f} | {evidence} |"
+        )
     lines.append("")
     return "\n".join(lines)
 
@@ -188,7 +194,9 @@ def check(path: Path = REPORT) -> int:
     if missing:
         print(f"{path} is missing arms: {missing}", file=sys.stderr)
         return 1
-    unmeasured = sorted(arm for arm, value in documented.items() if not re.fullmatch(r"\d+\.\d+", value))
+    unmeasured = sorted(
+        arm for arm, value in documented.items() if not re.fullmatch(r"\d+\.\d+", value)
+    )
     if unmeasured:
         print(f"{path} has no measured duration for: {unmeasured}", file=sys.stderr)
         return 1

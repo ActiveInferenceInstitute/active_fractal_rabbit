@@ -42,8 +42,13 @@ from active_fractal_rabbit.projection import run_projection
 report = run_projection(fixture="small", horizon=12, speed_class=2)
 for span in report["intervals"]:
     if span["reversal"]:
-        print(span["step"], span["lower"], span["upper"],
-              span["joint_winners"], span["projected_winners"])
+        print(
+            span["step"],
+            span["lower"],
+            span["upper"],
+            span["joint_winners"],
+            span["projected_winners"],
+        )
 ```
 
 Speed classes use zero-based indexing. The default logit grid runs from zero

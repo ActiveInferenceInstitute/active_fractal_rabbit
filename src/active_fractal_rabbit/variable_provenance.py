@@ -169,6 +169,18 @@ def study_result_tokens(sources: dict[str, dict]) -> dict[str, str]:
 DEFAULT_TOKEN_PROVENANCE: tuple[TokenProvenanceSpec, ...] = (
     *STUDY_RESULT_SPECS,
     TokenProvenanceSpec(
+        "UPSTREAM_SENSITIVITY_ATTEMPTS",
+        "output/runs/upstream_sensitivity.json",
+        ("attempted_commits",),
+        formatter="list_len",
+    ),
+    TokenProvenanceSpec(
+        "UPSTREAM_SENSITIVITY_EXECUTED",
+        "output/runs/upstream_sensitivity.json",
+        ("executed_commits",),
+        formatter="list_len",
+    ),
+    TokenProvenanceSpec(
         "OBSERVATION_COUNT", "output/runs/default/metrics.json", ("n_observations",)
     ),
     TokenProvenanceSpec(
