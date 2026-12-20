@@ -113,7 +113,7 @@ def test_equal_size_movement_parents_are_semantically_distinct():
             )
 
 
-def test_factor_rollout_preserves_marginals_but_can_reverse_speed_choice():
+def _speed_forecasts():
     model = _fixture()
     assert model.control_names == (
         ("empirical_continuation", "high_entropy_exploration"),
@@ -134,16 +134,23 @@ def test_factor_rollout_preserves_marginals_but_can_reverse_speed_choice():
             assert not np.allclose(law, independent)
         else:
             np.testing.assert_allclose(law, independent, rtol=0, atol=1e-13)
-        joint_cost, joint_speed = _speed_terms(model, law)
-        projected_cost, projected_speed = _speed_terms(model, independent)
-        joint[action] = joint_cost, joint_speed[2]
-        projected[action] = projected_cost, projected_speed[2]
+        joint[action] = _speed_terms(model, law)
+        projected[action] = _speed_terms(model, independent)
+    return joint, projected
+
+
+def _best_actions(terms, logits):
+    # The log normalizer is common to all actions.
+    scores = {u: g - p @ logits for u, (g, p) in terms.items()}
+    best = min(scores.values())
+    return {u for u, g in scores.items() if g - best < 1e-12}
+
+
+def test_factor_rollout_preserves_marginals_but_can_reverse_speed_choice():
+    joint, projected = _speed_forecasts()
 
     def best_actions(terms, shift):
-        # Raising the logit of speed class 2 adds the same log normalizer
-        # to all actions. Only the forecast-weighted term affects ranking.
-        scores = {u: g - shift * p for u, (g, p) in terms.items()}
-        return {u for u, g in scores.items() if g - min(scores.values()) < 1e-12}
+        return _best_actions(terms, [0.0, 0.0, shift, 0.0])
 
     persist = {(0, 0, 0), (0, 0, 1)}
     reset = {(0, 1, 0), (0, 1, 1)}
@@ -156,8 +163,9 @@ def test_factor_rollout_preserves_marginals_but_can_reverse_speed_choice():
         (joint, 0.881280243681918, 0.006279753592638),
         (projected, 0.549349544950260, -0.004219746988669),
     ):
-        g0, p0 = scores[0, 0, 0]
-        g1, p1 = scores[0, 1, 0]
+        g0, speed0 = scores[0, 0, 0]
+        g1, speed1 = scores[0, 1, 0]
+        p0, p1 = speed0[2], speed1[2]
         assert g0 < g1 and p0 < p1
         tie = (g1 - g0) / (p1 - p0)
         assert best_actions(scores, tie) == persist | reset
@@ -171,11 +179,63 @@ def test_factor_rollout_preserves_marginals_but_can_reverse_speed_choice():
         for d in (0.54, 0.89):
             for action in product(range(2), repeat=2):
                 g, p = scores[(1, *action)]
-                assert g - d * p > max(g0 - d * p0, g1 - d * p1)
+                assert g - d * p[2] > max(g0 - d * p0, g1 - d * p1)
 
     joint_tie, projected_tie = ties
     assert best_actions(joint, projected_tie) == persist
     assert best_actions(projected, joint_tie) == reset
+
+
+def test_disagreement_survives_simultaneous_speed_logit_changes():
+    joint, projected = _speed_forecasts()
+    center = np.array([0.0, 0.0, 0.7, 0.0])
+    corners = np.array(list(product((0, 1), repeat=len(center))))
+    persist, reset = (0, 0), (0, 1)
+    cutoffs = []
+    for terms, winner, rival, raised in (
+        (joint, persist, reset, [1, 2, 3]),
+        (projected, reset, persist, [0, 1]),
+    ):
+        # Collapse the proxy controls only after checking the entire speed law.
+        base, laws = {}, {}
+        for action in product(range(2), repeat=2):
+            g, p = terms[*action, 0]
+            other_g, other_p = terms[*action, 1]
+            np.testing.assert_allclose(g, other_g, rtol=0, atol=1e-13)
+            np.testing.assert_allclose(p, other_p, rtol=0, atol=1e-13)
+            base[action], laws[action] = g, p
+
+        costs = {a: base[a] - p @ center for a, p in laws.items()}
+        thresholds = {}
+        for action in costs.keys() - {winner}:
+            gap = costs[action] - costs[winner]
+            diff = laws[action] - laws[winner]
+            tv = np.abs(diff).sum() / 2
+            assert gap > 0
+            thresholds[action] = gap / tv if tv else np.inf
+        assert min(thresholds, key=thresholds.get) == rival
+        cutoff = thresholds[rival]
+        cutoffs.append(cutoff)
+
+        # Every gap is affine. Check all corners at the first tie and identify
+        # the actual increment that attains it by rescoring every choice.
+        logits = center + cutoff * corners
+        scores = {a: base[a] - logits @ p for a, p in laws.items()}
+        for action in thresholds:
+            gaps = scores[action] - scores[winner]
+            if action == rival:
+                assert abs(gaps.min()) < 1e-12
+                assert np.flatnonzero(corners[gaps.argmin()]).tolist() == raised
+            else:
+                assert gaps.min() > 0
+
+    joint_cutoff, projected_cutoff = cutoffs
+    assert projected_cutoff < joint_cutoff
+    # Cross the product tie while still inside the joint guarantee.
+    logits = center.copy()
+    logits[:2] += (projected_cutoff + joint_cutoff) / 2
+    for terms in (joint, projected):
+        assert _best_actions(terms, logits) == {(*persist, 0), (*persist, 1)}
 
 
 def test_speed_parent_pair_bounds_the_change_in_expected_free_energy():
