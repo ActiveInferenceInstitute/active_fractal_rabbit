@@ -85,7 +85,7 @@ def main() -> int:
             print(f"  - {reason}")
     else:
         print(
-            "Gate CLEARED: AIF beats strongest fair baseline on BOTH lanes, CI-separated."
+            "Gate CLEARED: AIF beats strongest fair baseline on all canonical lanes, CI-separated."
         )
     return 0
 

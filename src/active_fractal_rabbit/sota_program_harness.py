@@ -17,7 +17,7 @@ loss, identifies the STRONGEST FAIR baseline (the lowest-loss candidate that is 
 candidate), and computes the traveller-CLUSTERED bootstrap CI on the loss DIFFERENCE between
 the AIF candidate and that strongest fair baseline. A win is recorded only when the AIF
 candidate has the lower mean loss AND the clustered CI on the difference separates from zero
-(entirely below zero, i.e. ``a_wins_clustered`` with ``a = strongest fair baseline``).
+(entirely above zero, i.e. ``b_wins_clustered`` with ``a = strongest fair baseline``).
 
 The CLAIM GATE clears ONLY if the AIF candidate beats the strongest fair baseline on EVERY
 canonical lane with the clustered CI separated from zero on every lane and no leakage.
@@ -247,7 +247,7 @@ def score_lane(
     (the oracle is never a candidate here, so it cannot be selected). The clustered CI is on
     ``loss(strongest_fair) - loss(aif)`` (positive => AIF better); the AIF candidate is judged
     to beat the strongest fair baseline only when it has the lower mean loss AND the CI is
-    entirely on the AIF-better side of zero (``a_wins_clustered`` with ``a = strongest_fair``).
+    entirely on the AIF-better side of zero (``b_wins_clustered`` with ``a = strongest_fair``).
     """
 
     aif_fit = fit_aif_candidate(dataset)

@@ -36,6 +36,7 @@ candidate and its honest fitter.
 from __future__ import annotations
 
 import itertools
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -45,6 +46,8 @@ from .sota_program import (
     PredictContext,
     ScoredCandidate,
     score_candidate,
+    prediction_contexts,
+    inner_validation_dataset as _train_only_dataset,
 )
 
 SOTA_AIF_CANDIDATE_SCHEMA = "active-fractal-rabbit-sota-aif-candidate-v1"
@@ -197,65 +200,38 @@ class AIFFitResult:
     train_grid: tuple[dict[str, float], ...] = field(default_factory=tuple)
 
 
-def _train_only_dataset(
-    dataset: PartialObservabilityDataset,
-) -> PartialObservabilityDataset:
-    """A view of ``dataset`` whose holdout is an INNER split of the TRAIN travellers only.
+def _fixed_grid_losses(
+    inner: PartialObservabilityDataset,
+    gamma_grid: tuple[float, ...],
+    boost_grid: tuple[float, ...],
+) -> Iterator[tuple[float, float, float]]:
+    """Reuse validation prefixes for the fixed-transition grid.
 
-    The evaluation holdout travellers are dropped from scoring entirely (their ``is_holdout``
-    becomes ``False`` is not enough — they must not be scored, so we mark only an inner slice
-    of the train travellers as the validation holdout and force the original holdout to never
-    score). Concretely: take the TRAIN travellers, deterministically reserve a fraction of
-    them as the inner validation set, and build a dataset whose ``is_holdout`` is True only on
-    that inner validation set. The transition is re-estimated from INNER-training
-    travellers only; otherwise inner-validation latent transitions would leak into the
-    model used to select hyperparameters.
-
-    This guarantees :func:`fit_aif_candidate` never reads the evaluation holdout: the fitter
-    scores candidates on inner-validation travellers that are a strict subset of TRAIN.
+    The boost adds a uniform distribution on observed cells. Its contribution
+    to the target is known from a single membership check. Only the probability
+    of the target is needed for tuning. The evaluation path still scores the
+    entire predictive distribution through the shared scorer.
     """
-
-    travellers = dataset.travellers
-    is_holdout = dataset.is_holdout
-    train_travs = np.unique(travellers[~is_holdout])
-    if train_travs.size < 2:
-        raise ValueError(
-            "need at least 2 train travellers to fit on a train-internal split"
-        )
-    # Deterministic inner validation slice: reserve ~40% of train travellers (at least one),
-    # chosen by a fixed-seed permutation so the fit is reproducible and split-stable.
-    rng = np.random.default_rng(20260616)
-    order = rng.permutation(train_travs)
-    n_val = max(1, round(0.4 * order.size))
-    val_travs = {int(t) for t in order[:n_val]}
-    inner_holdout = np.array([int(t) in val_travs for t in travellers], dtype=bool)
-    inner_train = (~is_holdout) & (~inner_holdout)
-    counts = np.full(
-        (dataset.n_states, dataset.n_states),
-        dataset.transition_smoothing,
-        dtype=float,
-    )
-    last: int | None = None
-    for i in range(len(dataset.latent)):
-        tid = int(travellers[i])
-        if dataset.is_first[i] or tid != last:
-            last = tid
-            continue
-        if inner_train[i] and inner_train[i - 1]:
-            counts[int(dataset.latent[i]), int(dataset.latent[i - 1])] += 1.0
-    inner_transition = counts / counts.sum(axis=0, keepdims=True)
-    from dataclasses import replace
-
-    return replace(
-        dataset,
-        is_holdout=inner_holdout,
-        transition=inner_transition,
-        split={
-            **dataset.split,
-            "inner_validation_travellers": sorted(val_travs),
-            "inner_transition_source": "inner_train_travellers_only",
-        },
-    )
+    histories = []
+    for ctx in prediction_contexts(inner):
+        target = int(inner.latent[ctx.step_index])
+        seen = _visited_from_observations(ctx.past_observations, ctx.n_states)
+        histories.append((ctx.belief, target, float(seen[target]) / int(seen.sum())))
+    if not histories:
+        raise ValueError("no scored holdout steps; cannot tune candidate")
+    beliefs, targets, returns = zip(*histories)
+    return_mass = np.asarray(returns)
+    target_rows = inner.transition[np.asarray(targets)]
+    for gamma in gamma_grid:
+        weights = np.asarray([_precision_weight_belief(b, gamma) for b in beliefs])
+        probabilities = np.einsum("ij,ij->i", target_rows, weights)
+        for boost in boost_grid:
+            prob = (probabilities + boost * return_mass) / (1.0 + boost)
+            yield (
+                float(gamma),
+                float(boost),
+                float(-np.log(np.maximum(prob, 1e-12)).mean()),
+            )
 
 
 def fit_aif_candidate(
@@ -289,11 +265,11 @@ def fit_aif_candidate(
     ):
         raise ValueError("adaptation_grid values must be finite and in [0, 1]")
 
-    gamma_grid = (1.0, *(value for value in gamma_grid if value != 1.0))
-    boost_grid = (0.0, *(value for value in boost_grid if value != 0.0))
+    gamma_grid = (1.0, *(float(value) for value in gamma_grid if value != 1.0))
+    boost_grid = (0.0, *(float(value) for value in boost_grid if value != 0.0))
     adaptation_grid = (
         0.0,
-        *(value for value in adaptation_grid if value != 0.0),
+        *(float(value) for value in adaptation_grid if value != 0.0),
     )
 
     inner = _train_only_dataset(dataset)
@@ -304,24 +280,19 @@ def fit_aif_candidate(
     # Stage one: select the established precision/return pair with fixed transitions.
     # Stage two: tune only adaptation around that selected pair. This avoids an expensive
     # post-hoc Cartesian search while keeping every choice inside the nested train split.
-    for gamma in gamma_grid:
-        for boost in boost_grid:
-            cand = PrecisionReturnAIFCandidate(
-                gamma=float(gamma), boost=float(boost), adaptation=0.0
-            )
-            loss = float(score_candidate(inner, cand).pooled_mean_loss)
-            grid.append(
-                {
-                    "gamma": float(gamma),
-                    "boost": float(boost),
-                    "adaptation": 0.0,
-                    "train_val_loss": loss,
-                }
-            )
-            if gamma == 1.0 and boost == 0.0:
-                soft_val_loss = loss
-            if best is None or loss < best[0] - 1e-12:
-                best = (loss, float(gamma), float(boost), 0.0)
+    for gamma, boost, loss in _fixed_grid_losses(inner, gamma_grid, boost_grid):
+        grid.append(
+            {
+                "gamma": float(gamma),
+                "boost": float(boost),
+                "adaptation": 0.0,
+                "train_val_loss": loss,
+            }
+        )
+        if gamma == 1.0 and boost == 0.0:
+            soft_val_loss = loss
+        if best is None or loss < best[0] - 1e-12:
+            best = (loss, float(gamma), float(boost), 0.0)
 
     assert best is not None
     base_gamma, base_boost = best[1], best[2]

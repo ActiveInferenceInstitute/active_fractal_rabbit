@@ -165,40 +165,30 @@ class HigherOrderBackoffMarkovCandidate:
     def predict(self, context: PredictContext) -> np.ndarray:
         n = context.n_states
         first_order = FirstOrderMarkovCandidate().predict(context)
-        posteriors = _emission_posteriors(context.emission, context.past_observations)
-        if posteriors.shape[0] < 3:
+        if context.past_observations.size < 3:
             return _normalise(first_order, n)
 
+        posteriors = _emission_posteriors(context.emission, context.past_observations)
         inferred = np.argmax(posteriors, axis=1)
-        # Genuine second-order context: the traveller's last TWO inferred cells, not just
-        # the single most-recent one -- matching only on `inferred[-1]` would collapse this
-        # to first-order conditioning under a different (traveller-local) count source.
-        context_prev2 = int(inferred[-2])
-        context_prev1 = int(inferred[-1])
-        second_order_counts = np.full(n, float(self.smoothing), dtype=float)
-        matched = 0
-        for idx in range(0, inferred.size - 2):
-            if (
-                int(inferred[idx]) == context_prev2
-                and int(inferred[idx + 1]) == context_prev1
-            ):
-                second_order_counts[int(inferred[idx + 2])] += 1.0
-                matched += 1
-
-        if matched == 0:
-            return_prior = np.full(
-                n, float(self.smoothing), dtype=float
-            ) + posteriors.sum(axis=0)
+        # Match both cells of the final pair, but only count earlier pairs with
+        # an observed successor. Overlapping triples are valid observations.
+        matches = (inferred[:-2] == inferred[-2]) & (inferred[1:-1] == inferred[-1])
+        successors = inferred[2:][matches]
+        return_prior = np.full(n, float(self.smoothing), dtype=float) + posteriors.sum(
+            axis=0
+        )
+        if not successors.size:
             return _normalise(
                 (1.0 - float(self.return_weight)) * first_order
                 + float(self.return_weight) * _normalise(return_prior, n),
                 n,
             )
 
+        second_order_counts = np.full(n, float(self.smoothing), dtype=float)
+        # Repeated indices must increment repeatedly, including for non-dyadic
+        # smoothing where adding a single aggregate count can change rounding.
+        np.add.at(second_order_counts, successors, 1.0)
         second_order = _normalise(second_order_counts, n)
-        return_prior = np.full(n, float(self.smoothing), dtype=float) + posteriors.sum(
-            axis=0
-        )
         backoff_weight = max(
             0.0, 1.0 - float(self.higher_order_weight) - float(self.return_weight)
         )
