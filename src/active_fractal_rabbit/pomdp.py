@@ -44,6 +44,8 @@ def build_pomdp(
     and reporting-burst evidence.
     """
 
+    if not np.isfinite(smoothing) or smoothing <= 0:
+        raise ValueError("smoothing must be finite and positive")
     states = sequence.num_spatial_states
     if include is None:
         include = np.ones(len(sequence.observations), dtype=bool)
@@ -81,7 +83,8 @@ def build_pomdp(
         sequence.is_first_observation,
     )
     C = tuple(np.zeros(obs_count, dtype=float) for _, _, obs_count in selected)
-    D = _initial_state_prior(sequence.spatial_states[include], states, smoothing)
+    starts = include & sequence.is_first_observation
+    D = _initial_state_prior(sequence.spatial_states[starts], states, smoothing)
     return PomdpModel(
         A=A,
         B=B,
@@ -221,8 +224,8 @@ def _transition_tensor(
 def _initial_state_prior(
     hidden_states: np.ndarray, state_count: int, smoothing: float
 ) -> np.ndarray:
-    prior = np.full(state_count, smoothing, dtype=float)
-    prior[int(hidden_states[0])] += 1.0
+    """Count one start per retained trajectory. With no starts use the smoothing prior."""
+    prior = np.bincount(hidden_states, minlength=state_count) + float(smoothing)
     return prior / prior.sum()
 
 
