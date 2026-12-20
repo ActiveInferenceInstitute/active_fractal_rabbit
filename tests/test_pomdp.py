@@ -111,3 +111,27 @@ def test_configurable_identity_control_changes_transition_axis() -> None:
     )
 
     assert model.B.shape[2] == 3
+
+
+def test_initial_prior_counts_only_included_trajectory_starts():
+    config = load_config("configs/default.yaml")
+    rows = parse_waypoint_csv("data/fixtures/fractalrabbit_sample.csv")
+    seq = discretize_observations(rows, config.inference)
+    starts = np.flatnonzero(seq.is_first_observation)
+    for kept in (starts, starts[1:], starts[:0]):
+        mask = ~seq.is_first_observation.copy()
+        mask[kept] = True
+        model = build_pomdp(seq, 0.5, include=mask)
+        counts = np.full(seq.num_spatial_states, 0.5)
+        for i in kept:
+            counts[seq.spatial_states[i]] += 1
+        np.testing.assert_allclose(model.D, counts / counts.sum())
+
+
+@pytest.mark.parametrize("smoothing", [0.0, -0.1, np.nan, np.inf])
+def test_invalid_smoothing_rejected_even_when_all_starts_masked(smoothing):
+    config = load_config("configs/default.yaml")
+    rows = parse_waypoint_csv("data/fixtures/fractalrabbit_sample.csv")
+    seq = discretize_observations(rows, config.inference)
+    with pytest.raises(ValueError, match="smoothing"):
+        build_pomdp(seq, smoothing, include=~seq.is_first_observation)
