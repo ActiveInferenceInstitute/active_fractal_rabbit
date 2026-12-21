@@ -576,3 +576,38 @@ def test_benchmark_does_not_borrow_diagnostics_from_other_lane(portable):
     external = _lane_diagnostics(portable, "external")
     assert external[:2] == fixture[:2]
     assert external[2][0]["mean_predictive_loss"] == 0.4
+
+
+@pytest.mark.parametrize("family", ["aif_regime", "sota_lane"])
+def test_portable_intervals_cannot_invent_or_reverse_an_upper_bound(portable, family):
+    data = _read(portable, LEDGER)
+    row = next(r for r in data["comparisons"] if r["family"] == family)
+    # The regime lower bound is a minimum across realizations. It has no
+    # matching upper endpoint. Generator lanes do have paired endpoints.
+    row["clustered_ci_high"] = row["clustered_ci_low"] + (
+        1 if family == "aif_regime" else -1
+    )
+    _write(portable, LEDGER, data)
+    with pytest.raises(ValueError, match="clustered_ci_high"):
+        load_checked_study(portable)
+
+
+@pytest.mark.parametrize(
+    "missing", ["persistence", "reference_filter", "single_factor_pymdp"]
+)
+def test_review_does_not_silently_drop_comparators(portable, missing):
+    data = _read(portable, FACTORIAL)
+    data["model_rows"] = [r for r in data["model_rows"] if r["model"] != missing]
+    _write(portable, FACTORIAL, data)
+    with pytest.raises(ValueError, match="model inventory"):
+        load_checked_study(portable)
+
+
+def test_portable_review_does_not_label_unknown_groups_as_primary(portable):
+    data = _read(portable, LEDGER)
+    row = data["comparisons"][0]
+    row["family"] = "unclassified"
+    row["comparison_id"] = "unclassified::example"
+    _write(portable, LEDGER, data)
+    with pytest.raises(ValueError, match="unknown comparison family"):
+        load_checked_study(portable)

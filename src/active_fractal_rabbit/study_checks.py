@@ -44,6 +44,11 @@ def _ledger(data: dict) -> None:
     ids = [r["comparison_id"] for r in rows]
     _require(len(set(ids)) == len(rows), "duplicate comparison_id")
     for row in rows:
+        regime = row["family"] in {"aif_regime", "aif_regime_diagnostic"}
+        _require(
+            regime or row["family"] in {"sota_lane", "sota_diagnostic"},
+            "unknown comparison family",
+        )
         _require(
             row["comparison_id"].startswith(row["family"] + "::"),
             "comparison_id and family disagree",
@@ -53,6 +58,11 @@ def _ledger(data: dict) -> None:
         _number(row["mean_advantage_nats"], "mean_advantage_nats")
         floor = _number(row["clustered_ci_low"], "clustered_ci_low")
         _require(not clear or floor >= 0, "negative clustered_ci_low on a clearance")
+        # A regime aggregates lower bounds across realizations. Only a
+        # generator lane can supply the other endpoint of the same interval.
+        if row.get("clustered_ci_high") is not None:
+            _require(not regime, "unexpected clustered_ci_high for a regime")
+            _number(row["clustered_ci_high"], "clustered_ci_high", floor)
     clearers = [r["comparison_id"] for r in rows if r["individually_clears"]]
     groups = comparison_group_counts(rows)
     _expect(
@@ -343,6 +353,18 @@ def _factorial(data: dict) -> None:
     models = data["model_rows"]
     names = [r["model"] for r in models]
     _require(len(names) == len(set(names)), "duplicate prediction model")
+    _require(
+        set(names)
+        == {
+            "reference_filter",
+            "single_factor_pymdp",
+            "factorial_pymdp",
+            "switching_hmm",
+            "particle_state_space",
+            "persistence",
+        },
+        "unexpected prediction model inventory",
+    )
     single = data["single_factor_observation_modalities"]
     _require(isinstance(single, list) and single, "missing single-factor modalities")
     for row in models:

@@ -60,3 +60,27 @@ def test_ledger_checks_each_fixture_statistic_against_its_named_field(tmp_path):
             report = _verify_ledger_numeric_content(tmp_path, rows)
             assert len(report["violations"]) == 1
             assert field in report["violations"][0]
+
+
+def test_named_metric_requires_one_unambiguous_signed_measurement(tmp_path):
+    from active_fractal_rabbit.claim_audit import _verify_ledger_numeric_content
+
+    path = tmp_path / "output/metrics.json"
+    path.parent.mkdir()
+    path.write_text('{"skill": 0.125}')
+    source = "`output/metrics.json`, metric `skill`"
+
+    def inspect(citation, value):
+        row = {"source": citation, "claim": f"The skill is {value}"}
+        return _verify_ledger_numeric_content(tmp_path, [row])
+
+    assert not inspect(source, "0.125")["violations"]
+    assert inspect(source, "−0.125")["violations"]
+    assert inspect("metric `skill`", "0.125")["violations"]
+    assert inspect("`output/absent.json`, metric `skill`", "0.125")["violations"]
+    assert inspect("`../elsewhere/metrics.json`, metric `skill`", "0.125")["violations"]
+    assert inspect("`output/missing.json`, " + source, "0.125")["violations"]
+    path.write_text('{"skill": -0.125, "skill": 0.125}')
+    assert inspect(source, "0.125")["violations"]
+    path.write_text('{"skill": -0.125}')
+    assert not inspect(source, "−0.125")["violations"]
