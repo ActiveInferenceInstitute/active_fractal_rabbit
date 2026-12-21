@@ -9,6 +9,7 @@ import json
 import tempfile
 from pathlib import Path
 
+from ..artifact_checks import _unique_object
 from ..fractalrabbit import file_sha256
 from ..projection import run_projection
 from ..publication import publish_files
@@ -16,6 +17,7 @@ from ..region_replication import run_replications
 from ..region_trial import run_trial
 from .replay import CONFIG, ROOT, replay_fixture
 from .page import ASSETS, render_page
+from .validation import validate_views
 
 DEFAULT_OUTPUT = ROOT / "output" / "runs" / "explorer"
 MARKER = "manifest.json"
@@ -174,13 +176,23 @@ def verify_explorer(directory: Path = DEFAULT_OUTPUT) -> dict:
     _check_path(directory)
     if any(p.is_symlink() or not p.is_file() for p in directory.iterdir()):
         raise ValueError("Explorer directory contains nonregular files")
-    data = json.loads((directory / "snapshot.json").read_bytes())
+    data = json.loads(
+        (directory / "snapshot.json").read_bytes(), object_pairs_hook=_unique_object
+    )
     if not isinstance(data, dict) or data.get("schema") != SCHEMA:
         raise ValueError("Unrecognized explorer snapshot")
     try:
+        validate_views(data)
         expected = _files(data)
-    except (KeyError, IndexError, TypeError, AttributeError) as exc:
-        raise ValueError("Invalid explorer snapshot") from exc
+    except (
+        KeyError,
+        IndexError,
+        TypeError,
+        AttributeError,
+        ValueError,
+        ArithmeticError,
+    ) as exc:
+        raise ValueError(f"Invalid explorer snapshot: {exc}") from exc
     if set(expected) != {p.name for p in directory.iterdir()}:
         raise ValueError("Missing or unrelated files in explorer directory")
     for name, content in expected.items():
@@ -217,6 +229,7 @@ def build_explorer(
         data["replications"] = run_replications(
             CONFIG, repeats=repeats, n_travellers=data["trial"]["travellers"]
         )
+    validate_views(data)
     directory.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=directory.parent, prefix=".explorer-") as tmp:
         for name, content in _files(data).items():
