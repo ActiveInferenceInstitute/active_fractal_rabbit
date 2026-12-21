@@ -11,7 +11,7 @@ from statistics import median
 from uuid import uuid4
 
 from .config import derived_run
-from .fractalrabbit import file_sha256, waypoint_sha256
+from .fractalrabbit import FractalRabbitRunner, file_sha256, waypoint_sha256
 
 
 def empirical_interval(values: Iterable[float]) -> dict[str, float]:
@@ -82,6 +82,7 @@ def candidate_commits_from_repo(
             current_commit,
         ],
         cwd=repo,
+        env=FractalRabbitRunner._git_environment(),
         text=True,
         capture_output=True,
         check=False,

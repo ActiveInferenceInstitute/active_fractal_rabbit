@@ -259,3 +259,73 @@ def test_readers_recheck_current_draw_and_repeats_before_scoring(
     with pytest.raises(ValueError, match="external observations"):
         step.action()
     assert len(calls) == 1
+
+
+@pytest.mark.parametrize("when", ["sweep", "figures"])
+@pytest.mark.parametrize(
+    "change", ["unchanged", "primary_bytes", "primary_symlink", "repeat_missing"]
+)
+def test_external_study_checks_all_inputs_before_figures_and_completion(
+    tmp_path, monkeypatch, when, change
+):
+    produced = []
+    reads = []
+
+    def producer(config, _):
+        result = _completed_simulation(tmp_path, config.run_id)
+        produced.append(result.observations_path)
+        return result
+
+    def mutate(place):
+        if when != place or change == "unchanged":
+            return
+        if change == "primary_bytes":
+            produced[0].write_bytes(produced[0].read_bytes() + b"\n")
+        elif change == "primary_symlink":
+            produced[0].unlink()
+            produced[0].symlink_to(produced[-1])
+        else:
+            produced[-1].unlink()
+
+    def render(path, _):
+        reads.append(path)
+        mutate("figures")
+        return {}
+
+    monkeypatch.setattr(study, "run_pipeline", producer)
+    monkeypatch.setattr(study, "run_replicated_sensitivity", lambda _: mutate("sweep"))
+    monkeypatch.setattr(study, "generate_figures", render)
+    monkeypatch.setattr(study, "external_lane_status", lambda: (True, []))
+    monkeypatch.setattr(study, "print_preflight", lambda: None)
+    plan = study.Study("external")
+    report = tmp_path / "output/runs/study_reports/progress.json"
+    if change == "unchanged":
+        assert execute(tmp_path, plan.stages, plan.plan(), report) == 0
+        assert json.loads(report.read_text())["status"] == "completed"
+        assert reads == [produced[0].parent]
+    else:
+        with pytest.raises(ValueError, match="external observations"):
+            execute(tmp_path, plan.stages, plan.plan(), report)
+        saved = json.loads(report.read_text())
+        assert saved["status"] == "failed"
+        assert saved["stages"][-1]["status"] == "failed"
+        assert reads == ([] if when == "sweep" else [produced[0].parent])
+
+
+def test_combined_study_rechecks_repeats_at_final_success(tmp_path, monkeypatch):
+    current = _completed_simulation(tmp_path, "current")
+    repeat = _completed_simulation(tmp_path, "repeat")
+
+    def verify(_):
+        repeat.observations_path.unlink()
+        return {"passed": True}
+
+    monkeypatch.setattr(study, "verify_claim_ledger_artifacts", verify)
+    plan = study.Study("both")
+    plan.realizations = {
+        "current_external_realization": current,
+        "pinned_external_repeat_1": repeat,
+    }
+    plan.external_result = current
+    with pytest.raises(ValueError, match="external observations"):
+        plan.stages[-1].action()

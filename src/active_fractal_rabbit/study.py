@@ -369,6 +369,22 @@ class Study:
             for name, result in self.realizations.items()
         }
 
+    def _external_figures(self):
+        self._realization_paths()
+        artifacts = generate_figures(
+            self.external_result.output_dir, ROOT / "output/figures_external"
+        )
+        # The external-only plan ends here. Include every completed repeat even
+        # though only the primary draw supplies the figure inputs.
+        self._realization_paths()
+        return artifacts
+
+    def _verify_final_sources(self):
+        ledger = verify_claim_ledger_artifacts(ROOT)
+        if self.realizations:
+            self._realization_paths()
+        return ledger
+
     def _fixture_pipeline(self):
         self.fixture_result = run_pipeline_from_path(self.fixture)
         return self.fixture_result
@@ -436,12 +452,7 @@ class Study:
             yield Stage(
                 "external:sweep", partial(run_replicated_sensitivity, self.external)
             )
-            yield Stage(
-                "external:figures",
-                lambda: generate_figures(
-                    self.external_result.output_dir, ROOT / "output/figures_external"
-                ),
-            )
+            yield Stage("external:figures", self._external_figures)
         if self.lane != "external":
             yield from self._fixture_stages()
             yield from self._benchmark_stages()
@@ -687,9 +698,7 @@ class Study:
                 "next": "scripts/29_finalize_publication_package.py after template render",
             },
         )
-        yield Stage(
-            "claim_ledger_artifacts", partial(verify_claim_ledger_artifacts, ROOT)
-        )
+        yield Stage("claim_ledger_artifacts", self._verify_final_sources)
 
 
 def main(argv: list[str] | None = None) -> int:
