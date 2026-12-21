@@ -44,8 +44,8 @@ from .pymdp_benchmark import write_pymdp_benchmark_matrix
 from .return_structure import run_and_write_return_structure
 from .aif_regime_search import run_and_write_aif_regime_search
 from .aif_sweep import run_and_write_aif_sweep
+from .external_realizations import ExternalGeneration, repeat_configs as _repeat_configs
 from .fair_inference import (
-    required_external_realization_ids,
     run_and_write_fair_inference,
     write_fair_external_realizations,
 )
@@ -68,7 +68,7 @@ from .synthetic_task_utility_privacy import (
     run_and_write_synthetic_task_utility_privacy,
 )
 from .fractalrabbit import FractalRabbitRunner, file_sha256
-from .config import derived_run, load_config
+from .config import load_config
 from .eval_contract import run_contract
 from .manuscript_variables import write_variables
 from .negative_controls import run_negative_controls
@@ -187,26 +187,6 @@ def _check_eval_contract() -> dict[str, object]:
     return {"passed": True}
 
 
-def _repeat_configs(base: ProjectConfig) -> Iterator[tuple[str, ProjectConfig]]:
-    dimensions = base.robustness.external_realization_fractal_dimensions
-    ids = required_external_realization_ids(dimensions)[1:]
-    for index, (name, dimension) in enumerate(zip(ids, dimensions, strict=True), 1):
-        params = replace(base.fractalrabbit.params, fractal_dimension=dimension)
-        yield (
-            name,
-            derived_run(
-                base,
-                f"fractalrabbit_external_{name}",
-                seed=base.seed + index,
-                fractalrabbit=replace(base.fractalrabbit, params=params),
-                inference=replace(
-                    base.inference,
-                    model=replace(base.inference.model, engine="reference"),
-                ),
-            ),
-        )
-
-
 def _run_external_realization_repeats(
     external_config: ProjectConfig,
     external_config_path: Path,
@@ -245,6 +225,7 @@ class Study:
         self.runs = ROOT / "output/runs"
         self.inputs = {}
         self.external_config = self._input(self.external, "external")
+        self.external_generation = ExternalGeneration(self.external)
         self.external_result: PipelineResult | None = None
         self.variance_generation: VarianceGeneration | None = None
         self.fixture_result: PipelineResult
@@ -318,6 +299,7 @@ class Study:
         )
 
     def _preflight(self):
+        self.external_generation = ExternalGeneration(self.external)
         self.external_result = None
         self.realizations.clear()
         self.variance_generation = None
@@ -338,6 +320,7 @@ class Study:
         base = self.external_config
         config = replace(
             base,
+            study_generation_id=self.external_generation.generation_id,
             inference=replace(
                 base.inference, model=replace(base.inference.model, engine="reference")
             ),
@@ -358,7 +341,13 @@ class Study:
 
     def _repeat(self, name: str):
         return _run_external_realization_repeats(
-            self.external_config, self.external, name, self.realizations
+            replace(
+                self.external_config,
+                study_generation_id=self.external_generation.generation_id,
+            ),
+            self.external,
+            name,
+            self.realizations,
         )
 
     def _realization_paths(self) -> dict[str, Path] | Path:
@@ -625,6 +614,7 @@ class Study:
                     fixture,
                     runs / output,
                     self._realization_paths(),
+                    generation=self.external_generation if self.realizations else None,
                 ),
             )
         yield Stage(

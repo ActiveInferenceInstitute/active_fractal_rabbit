@@ -76,9 +76,22 @@ frontier. The final release manifest covers the enriched file.
 When a simulator draw completes, the driver checks its observation file
 against the SHA-256 digest in the producer's in-memory receipt. It repeats
 this check before passing the file to observation analyses, forward gates
-or fair comparisons, including the configured repeats. A missing, replaced
-or symlinked file stops the study. Only runs without a completed simulator
-draw can use the configured fixture instead.
+or fair comparisons. The driver checks the primary draw and every completed
+repeat again before and after generating the external figures and at the
+end of a combined study. A missing, replaced or symlinked file stops the
+study. Only runs without a completed simulator draw can use the configured
+fixture instead.
+
+A fair-ladder row marked `completed` records successful scoring. Promotion
+also requires the full configured roster with matching producer receipts.
+Each receipt binds the study invocation, run ID, simulator revision,
+configuration snapshot, actual parameter file and observation bytes. The
+reader compares parsed reports in analysis order so that CSV formatting
+cannot turn one input into several draws. Copies of either fixture are
+ineligible. Supplying paths alone permits scoring and leaves promotion
+blocked. A positive challenge-pack entry must match the embedded manifest
+and reproduce from the current producers. Distinct reports alone cannot
+establish independence. All of these comparisons remain synthetic.
 
 | Report status | Interpretation |
 | --- | --- |
