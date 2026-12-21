@@ -62,6 +62,8 @@ def replay_fixture() -> dict:
                 "p": states[i].tolist(),
                 "entropy": float(result.posterior_entropy[i]),
                 "loss": float(result.predictive_loss[i]),
+                "fixed_loss": float(baseline.predictive_loss[i]),
+                "policy_tie": bool(np.ptp(result.policy_proxy_score[i]) == 0),
             }
     fixture = resolve_observations_path(config)
     return {

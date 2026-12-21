@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 import re
 
-from ..artifact_checks import _expect, _number, _require
+from ..artifact_checks import _expect, _flag, _number, _require
 from ..projection import _decision, _intervals
 from ..region_replication import _summary
 from ..sota_program_harness import CANONICAL_LANES
@@ -20,7 +20,24 @@ def _probabilities(values: list, size: int) -> None:
     _require(math.isclose(total, 1.0), "unnormalized probabilities")
 
 
+def _count(value: int, name: str, low: int = 1, high: int | None = None) -> int:
+    _require(
+        type(value) is int and value >= low and (high is None or value <= high),
+        f"invalid count for {name}",
+    )
+    return value
+
+
+def _digest(value: str, name: str) -> None:
+    _require(
+        isinstance(value, str) and re.fullmatch("[0-9a-f]{64}", value),
+        f"invalid {name}",
+    )
+
+
 def _replay(data: dict) -> None:
+    n = _count(data["n"], "replay reports")
+    _digest(data["sha256"], "replay digest")
     side = data["side"]
     _require(type(side) is int and side >= 2, "invalid replay grid")
     xmin, xmax, ymin, ymax = (_number(v, "bounds") for v in data["bounds_km"])
@@ -30,15 +47,13 @@ def _replay(data: dict) -> None:
     )
     modes = data["modes"]
     _require(set(modes) == {"visible", "withheld"}, "incomplete replay modes")
-    for mode in modes.values():
-        for key in ("hits", "ties", "mean_loss", "fixed_loss"):
-            _number(mode[key], key, 0)
     _require(data["travellers"], "no replay travellers")
-    indices = []
+    reports = []
     for person in data["travellers"]:
         _require(len(person["reports"]) > 1, "insufficient replay history")
         for row in person["reports"]:
-            indices.append(row["index"])
+            _expect(row, index=len(reports))
+            reports.append(row)
             for key in ("day", "x", "y", "time_bin", "speed_bin", "burst"):
                 _number(row[key], key)
             _require(
@@ -47,19 +62,41 @@ def _replay(data: dict) -> None:
             for key in modes:
                 record = row[key]
                 _probabilities(record["p"], side**2)
-                _number(record["loss"], "loss")
-                _number(record["entropy"], "entropy")
-    _require(
-        len(indices) == data["n"] and indices == list(range(len(indices))),
-        "incomplete replay",
-    )
+                _number(record["loss"], "loss", 0)
+                _number(record["entropy"], "entropy", -1e-12)
+    _require(len(reports) == n, "incomplete replay")
+    for key, mode in modes.items():
+        values = [row[key] for row in reports]
+        # Match numpy.argmax and the exported first-maximum prediction exactly.
+        hits = sum(
+            row["cell"] == record["p"].index(max(record["p"]))
+            for row, record in zip(reports, values, strict=True)
+        )
+        _expect(mode, hits=hits, mean_loss=math.fsum(v["loss"] for v in values) / n)
+        _count(mode["ties"], "ties", 0, n)
+        _number(mode["fixed_loss"], "fixed_loss", 0)
+        # Older snapshots retain only the fixed summary. If details exist,
+        # require every report and both summaries to agree with the records.
+        if any("policy_tie" in v or "fixed_loss" in v for v in values):
+            _expect(
+                mode,
+                ties=sum(_flag(v, "policy_tie") for v in values),
+                fixed_loss=math.fsum(
+                    _number(v["fixed_loss"], "fixed_loss", 0) for v in values
+                )
+                / n,
+            )
 
 
 def _projection(data: dict) -> None:
     _expect(data, schema="projection/v1", claim_boundary="synthetic-only")
     horizon = data["horizon"]
     _require(type(horizon) is int and 1 <= horizon <= 256, "invalid horizon")
-    grid = data["logits"]
+    grid = [_number(v, "logit", 0, 2) for v in data["logits"]]
+    # Python treats True as 1. The reader's strict step lookup does not.
+    _require(len(data["actions"]) == 4 * horizon, "invalid projection action count")
+    for action in data["actions"]:
+        _count(action["step"], "projection step", 1, horizon)
     _require(
         len(grid) >= 2
         and grid[0] == 0
@@ -123,21 +160,37 @@ def validate_views(data: dict) -> None:
     trial = data["trial"]
     _expect(trial, schema="region-memory/v1")
     _require(trial["mode"] in ("quick", "full"), "unknown trial mode")
-    _number(trial["travellers"], "travellers", 1)
-    _number(trial["n_boot"], "n_boot", 1)
+    travellers = _count(trial["travellers"], "travellers")
+    _count(trial["n_boot"], "n_boot")
     _number(trial["flip_probability"], "flip_probability", 0, 1)
     for lane in _lanes(trial):
-        for key in ("n_states", "n_steps", "held_out", "training_triples", "strength"):
-            _number(lane[key], key, 0)
+        _digest(lane["task_sha256"], "task digest")
+        _count(lane["n_states"], "n_states")
+        steps = _count(lane["n_steps"], "n_steps")
+        _count(lane["held_out"], "held_out", 1, min(steps, travellers))
+        _count(lane["training_triples"], "training_triples", 0)
+        _number(lane["strength"], "strength", 0)
         rows = lane["rows"]
         _require(
             len(rows) > 1 and rows[0]["name"] == trial["candidate"],
             "incomplete comparison",
         )
+        _require(len({r["name"] for r in rows}) == len(rows), "duplicate comparison")
+        reference = _number(rows[0]["mean_loss"], "region loss", 0)
+        has_counts = any("n_correct" in r for r in rows)
         for row in rows:
             _require(isinstance(row["name"], str) and row["name"], "missing model")
-            for key in ("mean_loss", "accuracy", "brier_per_cell", "ece", "gain_nats"):
-                _number(row[key], key)
+            loss = _number(row["mean_loss"], "mean_loss", 0)
+            _expect(row, gain_nats=loss - reference)
+            accuracy = _number(row["accuracy"], "accuracy", 0, 1)
+            hits = (
+                _count(row["n_correct"], "n_correct", 0, steps)
+                if has_counts
+                else round(accuracy * steps)
+            )
+            _expect(row, accuracy=hits / steps)
+            for key in ("brier_per_cell", "ece"):
+                _number(row[key], key, 0, 1)
             lo, hi = row["gain_ci"]
             _number(hi, "gain_ci", _number(lo, "gain_ci"))
     if "replications" in data:
@@ -154,6 +207,15 @@ def validate_views(data: dict) -> None:
             _require(
                 len(lane["replicates"]) == repeats["repeats"], "incomplete repeats"
             )
+            for index, record in enumerate(lane["replicates"], start=1):
+                _expect(record, replicate=index)
+                _digest(record["task_sha256"], "replication task")
+                loss = _number(record["region_loss_nats"], "region loss", 0)
+                for control in repeats["controls"]:
+                    other = _number(
+                        record["control_loss_nats"][control], "control loss", 0
+                    )
+                    _expect(record["gain_nats"], **{control: other - loss})
             for control in repeats["controls"]:
                 gains = [
                     _number(r["gain_nats"][control], "gain_nats")
