@@ -49,6 +49,7 @@ def _summary(row: ScoredCandidate, challenger: ScoredCandidate, n_boot: int) -> 
         "mean_loss": row.pooled_mean_loss,
         "loss_ci": list(ci),
         "accuracy": row.top1_accuracy,
+        "n_correct": int((row.step_predicted_cells == row.step_true_cells).sum()),
         "brier_per_cell": row.brier_score,
         "ece": row.ece,
         "score_seconds": row.runtime_seconds,

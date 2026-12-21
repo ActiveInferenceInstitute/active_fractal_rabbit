@@ -197,3 +197,79 @@ def test_additional_runs_are_distinct_and_never_clobbered(sample, tmp_path):
         )
         for row in rows
     )
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "boolean_step",
+        "out_of_range_step",
+        "boolean_slider",
+        "tally",
+        "stale_hit",
+        "ties",
+        "mean_loss",
+        "accuracy",
+        "fractional_count",
+        "stale_count",
+        "fixed_mean",
+        "gain",
+        "task",
+        "held_out",
+        "digest",
+    ],
+)
+def test_reconstructed_explorer_rejects_impossible_controls(sample, tmp_path, mutation):
+    from active_fractal_rabbit.projection import _decision, _intervals
+
+    data = json.loads((sample / "snapshot.json").read_bytes())
+    projection = data["projection"]
+    lane = data["trial"]["lanes"][0]
+    mode = data["replay"]["modes"]["withheld"]
+    if mutation == "boolean_step":
+        actions = projection["actions"]
+        projection["decisions"] = []
+        projection["intervals"] = []
+        grid = projection["logits"]
+        for step in range(1, projection["horizon"] + 1):
+            choices = [a for a in actions if a["step"] == step]
+            if step == 1:
+                for choice in choices:
+                    choice["step"] = True
+            projection["decisions"].extend(_decision(choices, d) for d in grid)
+            projection["intervals"].extend(_intervals(choices, grid[0], grid[-1]))
+    elif mutation == "out_of_range_step":
+        projection["actions"].append(
+            dict(projection["actions"][0], step=projection["horizon"] + 1)
+        )
+    elif mutation == "boolean_slider":
+        projection["logits"][0] = False
+    elif mutation == "tally":
+        mode["hits"] = data["replay"]["n"] + 1
+    elif mutation == "stale_hit":
+        mode["hits"] -= 1
+    elif mutation == "ties":
+        mode["ties"] += 1
+    elif mutation == "mean_loss":
+        mode["mean_loss"] += 1.0
+    elif mutation == "accuracy":
+        lane["rows"][1]["accuracy"] = 2.0
+    elif mutation == "fractional_count":
+        lane["rows"][1]["accuracy"] = 0.5 / lane["n_steps"]
+    elif mutation == "stale_count":
+        row = lane["rows"][1]
+        row["n_correct"] = (row["n_correct"] + 1) % (lane["n_steps"] + 1)
+    elif mutation == "fixed_mean":
+        mode["fixed_loss"] += 0.001
+    elif mutation == "gain":
+        lane["rows"][1]["gain_nats"] -= 0.5
+    elif mutation == "task":
+        lane["task_sha256"] = None
+    elif mutation == "held_out":
+        lane["held_out"] = data["trial"]["travellers"] + 1
+    elif mutation == "digest":
+        del data["replay"]["sha256"]
+    for name, content in _files(data).items():
+        (tmp_path / name).write_bytes(content)
+    with pytest.raises(ValueError, match="Invalid explorer snapshot"):
+        verify_explorer(tmp_path)
