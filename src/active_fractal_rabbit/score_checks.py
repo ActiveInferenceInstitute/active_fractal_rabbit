@@ -18,26 +18,56 @@ def declares_scores(data: dict) -> bool:
         )
     ):
         return True
-    # Some older regime summaries share the schema identifier but explicitly
-    # declare no columns and no sampled population. Production searches and
-    # diagnostic grids declare the population even if the rows are lost.
-    params = data.get("run_parameters", {})
-    if "n_travellers" in params and (
-        "diagnostic_lanes" in data or "realization_summaries" in data
+    # A few historical regime summaries share the schema and have an
+    # explicit, empty header. It cannot override evidence in individual rows.
+    columns = "leaderboard_columns" in data
+    population = "n_travellers" in data.get("run_parameters", {})
+    if columns:
+        if data["leaderboard_columns"] != [] or population:
+            return True
+    elif "schema" in data:
+        return True
+
+    for key in ("lanes", "diagnostic_lanes", "realization_summaries"):
+        if key not in data:
+            continue
+        grid = key != "lanes"
+        if grid and population:
+            return True
+        rows = data[key]
+        if isinstance(rows, dict):
+            rows = rows.values()
+        elif not isinstance(rows, list):
+            continue  # The corresponding lane or grid validator checks the shape.
+        for row in rows:
+            if isinstance(row, dict) and _sampled(row, grid or columns or population):
+                return True
+    return False
+
+
+def _sampled(row: dict, requires_population: bool) -> bool:
+    provenance = row.get("provenance")
+    if isinstance(provenance, dict) and any(
+        key in provenance for key in ("split", "n_scored_steps", "protocol")
     ):
         return True
-    if "leaderboard_columns" in data:
-        return data["leaderboard_columns"] != [] or "n_travellers" in params
-    if "schema" in data:
-        return True
-    # Canonical run settings alone also occur on sparse program summaries.
-    # A retained split identifies a scored program even without its header.
-    lanes = data.get("lanes", {})
-    return isinstance(lanes, dict) and any(
-        isinstance(row, dict)
-        and isinstance(row.get("provenance"), dict)
-        and "split" in row["provenance"]
-        for row in lanes.values()
+    # Old program summaries may give a run size or a training-partition
+    # count alone. A sampled row or a measured, named pair needs its roster.
+    named = any(
+        key in row
+        for key in (
+            "aif_candidate",
+            "best_aif_candidate",
+            "strongest_fair_baseline",
+            "candidate_rows",
+        )
+    )
+    if "n_travellers" in row:
+        return requires_population or named
+    return (
+        named
+        and "strongest_fair_loss" in row
+        and ("aif_loss" in row or "best_aif_loss" in row)
     )
 
 

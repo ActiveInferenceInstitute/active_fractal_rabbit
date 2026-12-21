@@ -84,8 +84,15 @@ candidate against the lowest-loss eligible baseline. Each regime selects
 the lowest loss within both families. Embedded scores use their stored
 precision. The six-decimal leaderboards allow tied minima and must agree
 with the selected losses, roles and paired interval at that precision.
-Removing a declared table cannot turn a full record into an abbreviated
-historical summary.
+An empty header cannot waive the score checks. The reader inspects every
+lane and realization for a split, scored steps, a sampling protocol or a
+named loss pair. A population on a grid or a row population paired with
+a program's run size or candidate names also requires the full roster.
+
+Some historical summaries report only held-out counts, intervals and
+tails. Program summaries may also give just a run size or an unnamed
+training-partition count. The reader can check their reported comparisons
+and counts. These summaries cannot verify a candidate ranking.
 
 The portable reader checks the reported counts, thresholds and adjustments.
 Current producers keep the exact bootstrap probabilities. For older six-place
