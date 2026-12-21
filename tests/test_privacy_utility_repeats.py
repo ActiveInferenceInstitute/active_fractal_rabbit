@@ -69,8 +69,10 @@ def test_repeat_gate_blocks_byte_identical_reruns(tmp_path: Path) -> None:
     assert payload["status"] == "complete_duplicate_reruns_only"
 
 
-def test_distinct_draws_unlock_independent_repeat_claim(tmp_path: Path) -> None:
-    """A green repeat claim requires input files that are NOT all byte-identical."""
+def test_truncating_one_fixture_copy_cannot_establish_replication(
+    tmp_path: Path,
+) -> None:
+    """A distinct subset and an exact copy do not supply two new realizations."""
 
     project_root = _seed_repeat_project(tmp_path)
     runs = project_root / "output" / "runs"
@@ -101,10 +103,13 @@ def test_distinct_draws_unlock_independent_repeat_claim(tmp_path: Path) -> None:
     assert payload["completed_count"] == 3
     assert payload["distinct_draws"] >= 2
     assert payload["duplicate_of_canonical_count"] == 1
-    assert payload["independent_repeats"] is True
-    # Binding invariant: the gate can only report a repeat claim when draws differ.
-    if payload["can_claim_graceful_repeated_tradeoff"]:
-        assert payload["distinct_draws"] > 1
+    assert payload["independent_repeats"] is False
+    assert payload["distinct_draws"] > 1
+    assert payload["distinct_variance_inputs"] == 1
+    assert payload["producer_bound_count"] == 0
+    assert not payload["distinct_current_repeats"]
+    assert not payload["can_claim_graceful_repeated_tradeoff"]
+    assert not payload["can_claim_min_collection_replicates"]
 
 
 def test_privacy_utility_repeats_writer(tmp_path: Path) -> None:

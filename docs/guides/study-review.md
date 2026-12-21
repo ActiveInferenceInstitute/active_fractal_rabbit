@@ -90,13 +90,17 @@ without these fields in an isolated directory before using them as evidence.
 
 In **Privacy**, inspect availability and distinct inputs before counting
 passes. The repeat audit checks the generation ID, execution lane and
-expected draw count against the variance file, then matches the reported
-digests for completed repeats. Repeating the same fixture can test
-reproducibility but supplies only one distinct input.
+expected draw count against the variance file. For each completed repeat
+it checks the file digest and the digest of the parsed waypoint rows.
+Changing number formatting or line endings cannot create a new draw.
+The repeated criteria require at least two current simulator results,
+all distinct from the fixture and one another. A standalone replay can
+score files without establishing a current producer. Distinct observations
+alone leave statistical independence unknown.
 
 The joint test requires both excess utility and event uniqueness to stay
-level or fall at every coarsening step. Inspect intermediate decisions even
-when the endpoints look favorable. The minimum-collection criterion is
+level or fall at every coarsening step. The reader checks the measurements
+at each grid, including intermediate steps. The minimum-collection criterion is
 separate. Event uniqueness is a synthetic risk indicator and cannot
 establish privacy protection for people.
 

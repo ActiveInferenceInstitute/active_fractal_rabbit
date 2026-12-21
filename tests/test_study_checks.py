@@ -184,6 +184,39 @@ def test_unavailable_privacy_rows_are_preserved_and_cannot_claim_success(
 
 
 @pytest.mark.parametrize(
+    "field,value",
+    [
+        ("finest_reid_event_uniqueness", -0.1),
+        ("coarsest_reid_event_uniqueness", 1.1),
+        ("max_shuffle_floor_sd", -0.01),
+        ("risk", (0.5, 1.0)),
+        ("utility", (0.1, 0.2)),
+    ],
+)
+def test_viewer_rejects_impossible_privacy_measurements(portable, field, value):
+    from active_fractal_rabbit.privacy_utility_repeats import _ranges
+
+    data = _read(portable, PRIVACY)
+    row = data["rows"][1]
+    if field in {"risk", "utility"}:
+        suffix = "reid_event_uniqueness" if field == "risk" else "excess_utility_bits"
+        row[f"finest_{suffix}"], row[f"coarsest_{suffix}"] = value
+        row[f"{field}_monotone_decreasing"] = True
+        row["graceful_degradation_tradeoff"] = (
+            row["utility_monotone_decreasing"] and row["risk_monotone_decreasing"]
+        )
+        data["n_graceful_degradation"] = sum(
+            r["graceful_degradation_tradeoff"] for r in data["rows"]
+        )
+    else:
+        row[field] = value
+    data["ranges"] = _ranges(data["rows"])
+    _write(portable, PRIVACY, data)
+    with pytest.raises(ValueError, match=PRIVACY):
+        load_checked_study(portable)
+
+
+@pytest.mark.parametrize(
     ("artifact", "keys"),
     [
         (LEDGER, ("group_counts", "aif_regime", "comparisons")),
@@ -198,9 +231,21 @@ def test_unavailable_privacy_rows_are_preserved_and_cannot_claim_success(
         (PRIVACY, ("input_mode",)),
         (PRIVACY, ("rows", 1, "duplicate_of_canonical")),
         (PRIVACY, ("rows", 1, "content_sha256")),
+        (PRIVACY, ("rows", 1, "observations_sha256")),
+        (PRIVACY, ("rows", 1, "duplicate_of")),
+        (PRIVACY, ("rows", 1, "grid_measurements", 0, "excess_utility_bits")),
+        (PRIVACY, ("rows", 1, "grid_measurements", 2, "spatial_bins")),
+        (PRIVACY, ("rows", 1, "min_collection_found")),
+        (PRIVACY, ("producer_bound_count",)),
+        (PRIVACY, ("distinct_current_repeats",)),
+        (PRIVACY, ("distinct_variance_inputs",)),
         (PRIVACY, ("independent_repeats",)),
         (PRIVACY, ("can_claim_min_collection_replicates",)),
         (VARIANCE, ("observation_sources", "variance_realization_1", "sha256")),
+        (
+            VARIANCE,
+            ("observation_sources", "variance_realization_1", "observations_sha256"),
+        ),
         (VARIANCE, ("n_realizations",)),
         (VARIANCE, ("realizations", 0, "blind_limit_skill")),
         (INTEGRITY, ("structure_null", "teleport", "real_auc")),
