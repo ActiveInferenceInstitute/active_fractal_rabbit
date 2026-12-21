@@ -66,14 +66,21 @@
 </section>
 <section id="privacy" hidden>
   <h1>Does coarsening behave consistently?</h1>
-  <p id="privacy-lead" class="lead"></p>
+  <p id="privacy-lead" class="lead">Across the configured fixture and completed variance draws,
+    both trends held for <b data-repeat="n_graceful_degradation"></b> of <b data-repeat="completed_count"></b>.
+    A minimum-collection grid existed for <b data-repeat="n_min_collection_found"></b> of these inputs.
+    <span id="repeat-verdict"></span></p>
   <div class="columns">
-    <article><h2>Repeat audit</h2><p class="note">Select a draw. A check means the specified quantity never rose as the grid coarsened.</p>
+    <article><h2>Repeat audit</h2>
+      <dl id="repeat-counts"></dl>
+      <p class="note">Select an input. A check means the specified quantity never rose as the grid coarsened.</p>
       <div id="draws"></div></article>
     <article class="emphasis" aria-live="polite"><div id="draw-id" class="tag"></div><h2 id="joint"></h2>
       <div id="tradeoff"></div><p class="note">Utility is measured in excess bits. Event uniqueness is a synthetic risk indicator. The decision uses every grid, including the intermediate ones.</p></article>
   </div>
-  <p class="footnote">Only the inputs from the variance run are counted here. Identical files do not count as independent draws. No personal data or real-world privacy guarantee is involved.</p>
+  <p class="footnote">The completed total includes the fixture and each completed variance draw, even copies.
+    The distinct total counts identical sequences of parsed reports once. Unavailable draws enter neither total.
+    Distinct inputs do not establish statistical independence. These synthetic results offer no real-world privacy guarantee.</p>
 </section>
 <section id="targets" hidden>
   <h1>What exactly is being predicted?</h1>

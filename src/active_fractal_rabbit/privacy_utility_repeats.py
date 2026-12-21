@@ -233,9 +233,11 @@ def privacy_utility_frontier_repeats(
         "ranges": _ranges(completed),
         "rows": rows,
         "boundary": (
-            "Synthetic repeated-draw audit over generated fixture/variance observations only. "
+            "The synthetic audit counts the configured fixture and each completed variance "
+            "draw, including copies. Only the distinct total counts identical sequences of "
+            "parsed reports once. Unavailable draws enter neither total. "
             "The repeat criteria require every current simulator result and at least two "
-            "distinct non-fixture inputs. A repeated set of parsed observations counts once. "
+            "distinct non-fixture inputs. "
             "A byte digest establishes file identity. Statistical independence remains "
             "unverified even when all observations differ."
         ),

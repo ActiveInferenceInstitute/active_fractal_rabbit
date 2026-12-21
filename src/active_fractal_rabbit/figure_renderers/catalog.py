@@ -541,7 +541,9 @@ def _captions(
         "privacy_utility_frontier": privacy_utility_caption,
         "privacy_utility_repeats": (
             "Source privacy_utility_frontier_repeats.json pairs the finest and coarsest excess utility for each "
-            "synthetic input. The first two decisions test whether utility and event uniqueness never rose across "
+            "synthetic input. Totals include the configured fixture and each completed variance draw. Copies "
+            "count toward completion but add no distinct input. The first two decisions test whether utility "
+            "and event uniqueness never rose across "
             "all coarsening steps. The third asks whether any grid met the minimum-collection criterion. "
             "The repeated-draw stability criterion requires complete data, distinct inputs and both trends on every "
             "input. A completed audit can fail that criterion. Missing measurements are marked unavailable."

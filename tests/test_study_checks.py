@@ -13,6 +13,9 @@ import numpy as np
 import pytest
 import yaml
 
+from study_fixtures import external_result
+
+from active_fractal_rabbit import pipeline
 from active_fractal_rabbit.anticipatory import run_and_write_anticipatory
 from active_fractal_rabbit.config import load_config
 from active_fractal_rabbit.explorer.study import review_study
@@ -117,6 +120,23 @@ def _ledger_sources(runs: Path) -> None:
     _write(runs, "partial_observability_analysis", {})
 
 
+def _fixture_integrity(runs, config, observations):
+    cfg = load_config(config)
+    sequence = discretize_observations(parse_waypoint_csv(observations), cfg.inference)
+    _write(
+        runs,
+        INTEGRITY,
+        run_poisoning_robustness(
+            sequence,
+            lane="fixture",
+            smoothing=cfg.inference.model.smoothing,
+            fractions=(1 / 6, 1 / 4),
+            n_seeds=3,
+            n_null=3,
+        ),
+    )
+
+
 @pytest.fixture(scope="module")
 def artifacts(repo_sandbox_module):
     root = repo_sandbox_module
@@ -125,7 +145,6 @@ def artifacts(repo_sandbox_module):
     raw = yaml.safe_load(config.read_text())
     raw["fractalrabbit"]["fixture_csv"] = str(small)
     config.write_text(yaml.safe_dump(raw))
-    cfg = load_config(config)
     runs = root / "output/runs"
     runs.mkdir()
     _ledger_sources(runs)
@@ -139,19 +158,7 @@ def artifacts(repo_sandbox_module):
     )
     audit_path = runs / f"{PRIVACY}.json"
     run_and_write_privacy_utility_repeats(config, audit_path, generation=generation)
-    sequence = discretize_observations(parse_waypoint_csv(small), cfg.inference)
-    _write(
-        runs,
-        INTEGRITY,
-        run_poisoning_robustness(
-            sequence,
-            lane="fixture",
-            smoothing=cfg.inference.model.smoothing,
-            fractions=(1 / 6, 1 / 4),
-            n_seeds=3,
-            n_null=3,
-        ),
-    )
+    _fixture_integrity(runs, config, small)
     run_and_write_anticipatory(config, small, runs / f"{BRIER}.json")
     run_and_write_factorial_analysis(config, runs / f"{FACTORIAL}.json")
     draw, _ = generation.sources["variance_realization_1"]
@@ -521,6 +528,92 @@ def test_review_preserves_missing_draw_without_imputing_metrics(portable, artifa
     assert not audit["can_claim_graceful_repeated_tradeoff"]
     assert audit["rows"][1]["status"] == "unavailable"
     assert "finest_excess_utility_bits" not in audit["rows"][1]
+
+
+@pytest.mark.parametrize("available", [2, 1, 0])
+def test_review_counts_the_fixture_and_completed_variance_draws(
+    portable, repo_sandbox, monkeypatch, available
+):
+    """Only the large fixture passes both trends. The two draws parse identically."""
+    sample = (repo_sandbox / "data/fixtures/fractalrabbit_sample.csv").read_text()
+
+    def produce(config, config_path):
+        path = config.output_dir / "observations.csv"
+        path.parent.mkdir(parents=True)
+        newline = "\r\n" if config.run_id.endswith("_2") else "\n"
+        path.write_text(sample, newline=newline)
+        return external_result(path, run_id=config.run_id, config_path=config_path)
+
+    monkeypatch.setattr(pipeline, "run_pipeline", produce)
+    # Keep the fixture's grid. The simulator's wider bounds would put every
+    # report in the small sample in one cell.
+    config = repo_sandbox / "configs/default.yaml"
+    raw = yaml.safe_load(config.read_text())
+    raw["fractalrabbit"]["execution"] = "external"
+    variance_config = repo_sandbox / "configs/variance.yaml"
+    variance_config.write_text(yaml.safe_dump(raw))
+    generation = VarianceGeneration("external", 2)
+    run_and_write_variance_bands(
+        variance_config,
+        portable / f"{VARIANCE}.json",
+        n_realizations=generation.n_realizations,
+        generation=generation,
+    )
+    for path, _ in list(generation.sources.values())[available:]:
+        path.unlink()
+    run_and_write_privacy_utility_repeats(
+        config,
+        portable / f"{PRIVACY}.json",
+        generation=generation,
+    )
+
+    _fixture_integrity(
+        portable, config, repo_sandbox / raw["fractalrabbit"]["fixture_csv"]
+    )
+    html, data = _embedded_review(review_study(portable, portable / "counts.html"))
+    audit = data["repeats"]
+    fixture, *draws = audit["rows"]
+    assert fixture["realization_id"] == "canonical_fixture"
+    assert fixture["graceful_degradation_tradeoff"]
+    assert not any(row.get("graceful_degradation_tradeoff") for row in draws)
+    assert audit["n_graceful_degradation"] == 1
+    assert audit["completed_count"] == 1 + available
+    assert audit["n_min_collection_found"] == sum(
+        row.get("min_collection_found", False) for row in audit["rows"]
+    )
+    assert audit["producer_bound_count"] == available
+    assert audit["unavailable_count"] == len(draws) - available
+    assert audit["distinct_variance_inputs"] == int(available > 0)
+    assert audit["distinct_draws"] == 1 + audit["distinct_variance_inputs"]
+    assert not audit["can_claim_graceful_repeated_tradeoff"]
+    if available == len(draws):
+        from matplotlib import rc_context
+
+        from active_fractal_rabbit.figure_renderers.privacy import (
+            _privacy_utility_repeats,
+        )
+
+        assert len({digest for _, digest in generation.sources.values()}) == 2
+        assert draws[1]["duplicate_of"] == draws[0]["realization_id"]
+        assert not draws[1]["duplicate_of_canonical"]
+        figure = portable / "counts.svg"
+        with rc_context({"svg.fonttype": "none"}):
+            _privacy_utility_repeats(_read(portable, PRIVACY), figure, {})
+        assert "Draw 2 (copy)" in figure.read_text()
+
+    panel = html.split('<section id="privacy"', 1)[1].split("</section>", 1)[0]
+    assert "Only the inputs from the variance run" not in panel
+    lead = panel.split('id="privacy-lead"', 1)[1].split("</p>", 1)[0]
+    assert "configured fixture and completed variance draws" in lead
+    assert re.findall(r'data-repeat="([a-z_]+)"', lead) == [
+        "n_graceful_degradation",
+        "completed_count",
+        "n_min_collection_found",
+    ]
+    footer = panel.split('<p class="footnote">', 1)[1].split("</p>", 1)[0]
+    assert "the fixture and each completed variance draw" in footer
+    assert "identical sequences of parsed reports once" in footer
+    assert "Unavailable draws enter neither total" in footer
 
 
 def test_review_cli_and_api_agree_without_rewriting_saved_pages(portable):
