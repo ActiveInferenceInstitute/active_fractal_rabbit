@@ -40,9 +40,9 @@ from .sota_program_harness import (
     DEPENDENCY_FOOTPRINTS,
     LEAKAGE_FLOOR_NATS,
     _candidate_family,
-    _csv_cell,
     _roster,
     build_inference_config,
+    leaderboard_csv_bytes,
 )
 from .sota_stressors import (
     build_regime_stressor_partial_observability_dataset,
@@ -650,13 +650,8 @@ def regime_search_rows(
 def write_regime_search_csv(rows: list[dict[str, object]], path: Path) -> Path:
     """Write the flat regime-search leaderboard CSV."""
 
-    lines = [",".join(AIF_REGIME_SEARCH_HEADER)]
-    for row in rows:
-        lines.append(
-            ",".join(_csv_cell(row[column]) for column in AIF_REGIME_SEARCH_HEADER)
-        )
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_bytes(leaderboard_csv_bytes(rows, AIF_REGIME_SEARCH_HEADER))
     return path
 
 

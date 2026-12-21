@@ -541,11 +541,9 @@ def diagnostic_cell_ids(lane_ids: tuple[str, ...] | None = None) -> tuple[str, .
     return ids
 
 
-def build_diagnostic_dataset(
-    lane_id: str, inference_config: InferenceConfig, *, n_travellers: int, eps: float
-) -> PartialObservabilityDataset:
-    profile, seed, noise = DIAGNOSTIC_CELL_SPECS[lane_id]
-    builder, n_reports, n_days = {
+def _diagnostic_profile(profile: str):
+    """Return the generator, report budget and duration for one declared profile."""
+    return {
         "reporting_gap": (build_reporting_gap_partial_observability_dataset, 240, 18.0),
         "high_motion": (
             build_adversarial_missingness_partial_observability_dataset,
@@ -563,6 +561,13 @@ def build_diagnostic_dataset(
             28.0,
         ),
     }[profile]
+
+
+def build_diagnostic_dataset(
+    lane_id: str, inference_config: InferenceConfig, *, n_travellers: int, eps: float
+) -> PartialObservabilityDataset:
+    profile, seed, noise = DIAGNOSTIC_CELL_SPECS[lane_id]
+    builder, n_reports, n_days = _diagnostic_profile(profile)
     dataset = builder(
         inference_config,
         n_travellers=n_travellers,

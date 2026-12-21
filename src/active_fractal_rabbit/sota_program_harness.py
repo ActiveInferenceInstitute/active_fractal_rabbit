@@ -760,15 +760,20 @@ def _csv_cell(value: object) -> str:
     return text
 
 
+def leaderboard_csv_bytes(rows: list[dict[str, object]], columns: list[str]) -> bytes:
+    """Use the same column order and displayed precision for writing and replay."""
+    lines = [",".join(columns)]
+    for row in rows:
+        lines.append(",".join(_csv_cell(row[column]) for column in columns))
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
 def write_leaderboard_csv(gate: GateResult, path: Path) -> Path:
     """Write the flat per-(candidate, lane) leaderboard to ``path`` as CSV."""
 
     rows = leaderboard_rows(gate)
-    lines = [",".join(SOTA_PROGRAM_LEADERBOARD_HEADER)]
-    for r in rows:
-        lines.append(",".join(_csv_cell(r[h]) for h in SOTA_PROGRAM_LEADERBOARD_HEADER))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_bytes(leaderboard_csv_bytes(rows, SOTA_PROGRAM_LEADERBOARD_HEADER))
     return path
 
 
@@ -1081,6 +1086,7 @@ __all__ = [
     "emission_matrix",
     "evaluate_gate",
     "gate_payload",
+    "leaderboard_csv_bytes",
     "leaderboard_rows",
     "robustness_diagnostic_payload",
     "run_and_write",

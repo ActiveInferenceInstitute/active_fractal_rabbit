@@ -933,6 +933,32 @@ def test_exact_producer_controls_require_provenance_and_top_level_gate(tmp_path)
         diagnostic_realization_seeds=(2026, 2027),
     )
     validate_regimes(search)
+    for diagnostic in (False, True):
+        part = search["diagnostic_repetitions"] if diagnostic else search
+        for exact in (True, False):
+            declared = deepcopy(part)
+            if not exact:
+                del declared["comparison_precision"]
+            validate_regimes(declared, diagnostic=diagnostic)
+            for field in (
+                "n_travellers",
+                "split_seed",
+                "realization_seed",
+                "noise_seed",
+            ):
+                altered = deepcopy(declared)
+                altered["leaderboard_rows"][0][field] += 1
+                with pytest.raises(ValueError):
+                    validate_regimes(altered, diagnostic=diagnostic)
+            altered = deepcopy(declared)
+            altered["leaderboard_rows"].pop()
+            with pytest.raises(ValueError):
+                validate_regimes(altered, diagnostic=diagnostic)
+        if diagnostic:
+            altered = deepcopy(part)
+            altered["leaderboard_csv_sha256"] = "0" * 64
+            with pytest.raises(ValueError, match="CSV"):
+                validate_regimes(altered, diagnostic=True)
     for keys in [
         ("run_parameters", "canonical"),
         ("run_parameters", "n_realizations"),
@@ -1103,3 +1129,147 @@ def test_historical_lane_allows_omitted_sample_but_checks_disclosed_size():
     row["n_holdout_travellers"] = 1
     with pytest.raises(ValueError, match="holdout count"):
         validate_lanes(data)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "training",
+        "held_and_scored",
+        "missing_map",
+        "missing_id",
+        "replaced_id",
+        "wrong_holdout",
+        "boolean",
+        "retained",
+        "priming_only",
+        "minimum",
+        "maximum",
+        "wrong_lane",
+        "source_rows",
+        "score",
+        "extra_candidate",
+        "missing_candidate",
+        "wrong_candidate",
+        "wrong_lane_on_board",
+        "false_split",
+        "row_count",
+        "wrong_header",
+    ],
+)
+@pytest.mark.parametrize("exact", [True, False])
+def test_diagnostic_reconciles_counted_reports_and_candidates(
+    locked_diagnostic, damage, exact
+):
+    from copy import deepcopy
+
+    from active_fractal_rabbit.comparison_checks import validate_lanes
+
+    grid = deepcopy(locked_diagnostic)
+    if not exact:
+        del grid["comparison_precision"]
+    validate_lanes(grid, diagnostic=True)
+    lane = grid["diagnostic_lanes"]["high_motion_draw_2026"]
+    provenance = lane["provenance"]
+    split = provenance["split"]
+    metadata = split["lane_metadata"]
+    reports = metadata["retained_reports_per_traveller"]
+    first, second = map(str, split["holdout_traveller_ids"])
+    board = grid["leaderboard_rows"]
+    if damage == "training":
+        split["n_train_steps"] += 1
+    elif damage == "held_and_scored":
+        split["n_holdout_steps"] += 1
+        provenance["n_scored_steps"] += 1
+    elif damage == "missing_map":
+        del metadata["retained_reports_per_traveller"]
+    elif damage == "missing_id":
+        del reports[first]
+    elif damage == "replaced_id":
+        reports["99"] = reports.pop(first)
+    elif damage == "wrong_holdout":
+        # Preserve all step counts on this evenly thinned sample.
+        assert len(set(reports.values())) == 1
+        assert split["holdout_traveller_ids"] != [0, 1]
+        split["holdout_traveller_ids"] = [0, 1]
+    elif damage == "boolean":
+        reports[first] = True
+    elif damage == "retained":
+        reports[first] += 1
+    elif damage == "priming_only":
+        # Keep both sums intact, but only one traveller contributes any scores.
+        reports[second] += reports[first] - 1
+        reports[first] = 1
+        assert reports[second] <= metadata["n_reports_before_thinning_per_traveller"]
+        assert reports[first] + reports[second] == split["n_holdout_steps"]
+    elif damage == "minimum":
+        metadata["min_keep_per_traveller"] = max(reports.values()) + 1
+    elif damage == "maximum":
+        metadata["n_reports_before_thinning_per_traveller"] = min(reports.values()) - 1
+    elif damage == "wrong_lane":
+        metadata["lane_id"] = "high_motion_draw_2027"
+    elif damage == "source_rows":
+        lane["bounded_m10_analyses"]["source_rows"] += 1
+    elif damage == "score":
+        board[-1]["n_scored_steps"] += 1
+    elif damage == "extra_candidate":
+        board.append(board[0])
+        grid["row_count"] += 1
+    elif damage == "missing_candidate":
+        board.pop()
+        grid["row_count"] -= 1
+        grid["candidate_count"] -= 1
+    elif damage == "wrong_candidate":
+        board[0]["candidate"] = board[1]["candidate"]
+    elif damage == "wrong_lane_on_board":
+        board[0]["lane"] = "high_motion_draw_2027"
+    elif damage == "false_split":
+        board[0]["locked_split_scored"] = False
+    elif damage == "row_count":
+        grid["row_count"] += 1
+    elif damage == "wrong_header":
+        grid["leaderboard_columns"].remove("n_scored_steps")
+    with pytest.raises((KeyError, ValueError)):
+        validate_lanes(grid, diagnostic=True)
+
+
+def test_diagnostic_csv_must_project_the_scored_population(tmp_path, locked_diagnostic):
+    import csv
+    from copy import deepcopy
+
+    grid = deepcopy(locked_diagnostic)
+    runs = tmp_path / "runs"
+    _comparison_inputs(runs)
+    parent = runs / "sota_program_gate.json"
+    source = json.loads(parent.read_text())
+    source["run_parameters"]["diagnostic_lanes"] = list(grid["diagnostic_lanes"])
+    _dump(parent, source)
+
+    def bind(rows):
+        target = runs / "sota_program_robustness_grid.csv"
+        with target.open("w", newline="") as stream:
+            writer = csv.writer(stream, lineterminator="\n")
+            columns = grid["leaderboard_columns"]
+            writer.writerow(columns)
+            for row in rows:
+                writer.writerow(
+                    f"{v:.6f}"
+                    if type(v) is float
+                    else str(v).lower()
+                    if type(v) is bool
+                    else v
+                    for v in (row[c] for c in columns)
+                )
+        grid["leaderboard_csv_sha256"] = hashlib.sha256(target.read_bytes()).hexdigest()
+        _dump(runs / "sota_program_robustness_grid.json", grid)
+        _bind_grid(runs)
+
+    bind(grid["leaderboard_rows"])
+    original = enumerate_comparison_family(runs)
+    rows = deepcopy(grid["leaderboard_rows"])
+    rows[0]["n_scored_steps"] += 1
+    bind(rows)
+    with pytest.raises(MultiplicityLedgerError, match="CSV"):
+        enumerate_comparison_family(runs)
+    bind(grid["leaderboard_rows"])
+    assert enumerate_comparison_family(runs) == original

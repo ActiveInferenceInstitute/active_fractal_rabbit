@@ -70,8 +70,12 @@ tail.
 
 Each paired comparison needs at least two held-out travellers and a separate
 training partition. For current generator tables the reader replays the seeded
-split, checks the recorded IDs and counts, and checks the step totals against
-the scored sample where available. Older summaries may omit split metadata.
+split and checks the recorded IDs and counts. Diagnostic lanes also list the
+reports retained for each traveller. The first report starts the filter, so
+each held-out traveller must contribute at least one further report to the
+paired comparison. The reader reconciles those totals with candidate scores,
+matches each regime row to its declared split and verifies that the diagnostic
+CSV files reproduce their JSON tables. Older summaries may omit split metadata.
 
 The portable reader checks the reported counts, thresholds and adjustments.
 Current producers keep the exact bootstrap probabilities. For older six-place
