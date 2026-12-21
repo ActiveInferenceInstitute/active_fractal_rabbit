@@ -71,8 +71,9 @@ run `uv run --frozen --extra dev ruff format src tests`.
    give the output path as code. Numbered manuscript chapters may reference
    generated PNGs under `../../output/figures/`. The staged check verifies them.
 2. `tests/test_docs_links.py` exercises both checks with temporary Git and
-   render fixtures. It covers missing and untracked files, incomplete stages
-   and paths that resolve only from the source directory.
+   render fixtures. It covers missing and untracked files, incomplete stages,
+   linked images, wrapped link labels and paths that resolve only from the
+   source directory.
 3. `scripts/gate_report.py --check` verifies that
    [`_generated/gate-timings.md`](_generated/gate-timings.md) still lists every
    arm with a measured duration.
@@ -154,7 +155,10 @@ Run `scripts/check_docs_links.py --staged` from the project root after
 rendering. Both finalizer modes also run this check before handling manifests.
 It requires the hydrated chapters under `output/manuscript/`, the combined
 `output/web/index.html` and the chapter HTML files. It follows local file
-paths from each reader page, including figures and web assets. Links such as
+paths from each reader page and checks the role of each local web asset.
+The hydrated chapter, chapter HTML and combined HTML must retain the original
+destinations and order of document links and figures. Each rendered figure
+must link to its own full-size image. Links such as
 `../../docs/methods/generative_model_card.md` reach the same document from the
 source, hydrated and web directories. Keep the project's `docs/` tree alongside
 `output/` when sharing that layout. These checks do not fetch external URLs
