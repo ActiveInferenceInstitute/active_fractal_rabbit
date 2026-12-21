@@ -141,6 +141,24 @@ _SUMMARY_RENDERERS = {
 }
 
 
+def _figure_project_root(run_path: Path, config: dict[str, object]) -> Path:
+    """Keep registry sources relative to the project that supplied the run."""
+    if not config.get("project_root"):
+        # Older snapshots store runs under output/<collection>/<run_id>.
+        return run_path.parents[2]
+    root = Path(str(config["project_root"])).resolve()
+    if run_path.is_relative_to(root):
+        return root
+    # Allow a complete relocated project without reading the original path.
+    if config.get("output_dir"):
+        original = Path(str(config["output_dir"]))
+        if original.is_relative_to(root):
+            suffix = original.relative_to(root)
+            if suffix.parts and run_path.parts[-len(suffix.parts) :] == suffix.parts:
+                return run_path.parents[len(suffix.parts) - 1]
+    raise ValueError("Figure sources must be inside their project root")
+
+
 def _prepare_figures(
     run_path: Path,
     config: dict[str, object],
@@ -148,12 +166,14 @@ def _prepare_figures(
     palette: dict[str, str],
 ) -> tuple[dict[str, Callable[[Path], None]], list[FigureRegistryEntry]]:
     """Bind each renderer and its registry entry to the same in-memory study."""
+    run_path = run_path.resolve()
+    project_root = _figure_project_root(run_path, config)
     features = _read_rows(run_path / "discrete_features.csv")
     observations = _read_rows(run_path / "observations.csv")
     inference = _read_rows(run_path / "inference_trace.csv")
     policy = _read_rows(run_path / "policy_trace.csv")
     candidate_scores = _read_json(run_path / "candidate_scores.json", [])
-    runs_dir = run_path.parents[1] / "runs"
+    runs_dir = project_root / "output/runs"
     summaries = _load_run_summaries(runs_dir)
     sota_summary = _leaderboard_summary(runs_dir)
     pymdp_trace = _optional_rows(run_path / "pymdp_trace.csv")
@@ -251,7 +271,7 @@ def _prepare_figures(
     )
     entries = _registry_entries(
         {key: f"{key}.png" for key in enabled},
-        run_path.name,
+        run_path.relative_to(project_root),
         context,
         summaries["privacy_utility_frontier"],
         summaries["fractal_dimension_sweep"],
@@ -293,7 +313,7 @@ def generate_figures(
 ) -> dict[str, Path]:
     """Generate deterministic figures and a manuscript-facing figure registry."""
 
-    run_path = Path(run_dir)
+    run_path = Path(run_dir).resolve()
     config = _read_json(run_path / "config_snapshot.json", {})
     figures_config = config.get("figures", {}) if isinstance(config, dict) else {}
     configured_registry = figures_config.get("registry_path")
@@ -330,7 +350,7 @@ def generate_figures(
             enabled,
             dpi,
             palette,
-            project_root=run_path.parents[2],
+            project_root=_figure_project_root(run_path, config),
             destination=target,
         )
         publish_files(stage, target, marker=artifacts["registry"].name)

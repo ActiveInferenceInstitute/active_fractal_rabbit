@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 
 from ..types import FigureRegistryEntry
@@ -51,23 +53,27 @@ SUMMARY_FILES = {
 }
 
 
-def _source_paths(run_name: str) -> dict[str, str]:
+def _source_paths(run_name: str | Path) -> dict[str, str]:
+    """Use the actual project-relative run directory, or a legacy default run ID."""
+    run = (
+        run_name.as_posix() if isinstance(run_name, Path) else f"output/runs/{run_name}"
+    )
     return {
         **{key: f"output/runs/{filename}" for key, filename in SUMMARY_FILES.items()},
-        "evidence_atlas": f"output/runs/{run_name}/metrics.json",
-        "waypoint_paths": f"output/runs/{run_name}/observations.csv",
-        "spatial_bins": f"output/runs/{run_name}/discrete_features.csv",
-        "reporting_bursts": f"output/runs/{run_name}/discrete_features.csv",
-        "speed_categories": f"output/runs/{run_name}/discrete_features.csv",
-        "transition_heatmap": f"output/runs/{run_name}/discrete_features.csv",
-        "likelihood_panels": f"output/runs/{run_name}/discrete_features.csv",
-        "posterior_entropy": f"output/runs/{run_name}/inference_trace.csv",
-        "policy_proxy": f"output/runs/{run_name}/policy_trace.csv",
-        "candidate_scores": f"output/runs/{run_name}/candidate_scores.json",
-        "pymdp_agreement": f"output/runs/{run_name}/pymdp_trace.csv",
-        "pymdp_diagnostics": f"output/runs/{run_name}/pymdp_trace.csv",
-        "state_recovery": f"output/runs/{run_name}/ground_truth.csv",
-        "calibration": f"output/runs/{run_name}/calibration.json",
+        "evidence_atlas": f"{run}/metrics.json",
+        "waypoint_paths": f"{run}/observations.csv",
+        "spatial_bins": f"{run}/discrete_features.csv",
+        "reporting_bursts": f"{run}/discrete_features.csv",
+        "speed_categories": f"{run}/discrete_features.csv",
+        "transition_heatmap": f"{run}/discrete_features.csv",
+        "likelihood_panels": f"{run}/discrete_features.csv",
+        "posterior_entropy": f"{run}/inference_trace.csv",
+        "policy_proxy": f"{run}/policy_trace.csv",
+        "candidate_scores": f"{run}/candidate_scores.json",
+        "pymdp_agreement": f"{run}/pymdp_trace.csv",
+        "pymdp_diagnostics": f"{run}/pymdp_trace.csv",
+        "state_recovery": f"{run}/ground_truth.csv",
+        "calibration": f"{run}/calibration.json",
         "sota_leaderboard": "output/runs/sota_program_leaderboard.csv",
         "dataflow": "source pipeline modules",
     }
@@ -791,7 +797,7 @@ def _caption_contracts(
 
 def _registry_entries(
     files: dict[str, str],
-    run_name: str,
+    run_name: str | Path,
     context: dict[str, object],
     privacy_utility_summary: dict[str, object],
     fractal_dimension_summary: dict[str, object],
@@ -823,7 +829,7 @@ def _registry_entries(
 def _registry_entry(
     key: str,
     filename: str,
-    run_name: str,
+    run_name: str | Path,
     context: dict[str, object],
     privacy_utility_summary: dict[str, object],
     fractal_dimension_summary: dict[str, object],

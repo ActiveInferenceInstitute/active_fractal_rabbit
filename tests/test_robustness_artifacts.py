@@ -111,3 +111,29 @@ def test_compare_upstream_metrics_reports_requested_absolute_deltas() -> None:
             "latent_state_count_abs_delta": 9.0,
         }
     )
+
+
+def test_upstream_history_enumeration_obeys_offline_contract(tmp_path, monkeypatch):
+    import subprocess
+    from active_fractal_rabbit import robustness
+
+    monkeypatch.setenv("AFR_OFFLINE", "1")
+    expected = {
+        "GIT_ALLOW_PROTOCOL": "file",
+        "GIT_NO_LAZY_FETCH": "1",
+        "GIT_NO_REPLACE_OBJECTS": "1",
+    }
+    for key in expected:
+        monkeypatch.delenv(key, raising=False)
+    calls = []
+
+    def capture(args, **kwargs):
+        calls.append(kwargs)
+        return subprocess.CompletedProcess(args, 0, stdout="current\nprevious\n")
+
+    monkeypatch.setattr(robustness.subprocess, "run", capture)
+    assert robustness.candidate_commits_from_repo(tmp_path, "current", 1) == [
+        "previous"
+    ]
+    assert len(calls) == 1
+    assert expected.items() <= calls[0].get("env", {}).items()

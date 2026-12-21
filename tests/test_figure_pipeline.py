@@ -190,3 +190,34 @@ def test_policy_panel_rejects_inconsistent_traces(column, value, message):
 
     with pytest.raises(ValueError, match=message):
         _policy_summary([_policy_row() | {column: value}], {})
+
+
+@pytest.mark.parametrize(
+    "collection", ["output/collection", "analysis/other/collection"]
+)
+def test_registry_hashes_the_rendered_collection_not_a_retained_default(
+    study, tmp_path, collection
+):
+    run = tmp_path / collection / study.name
+    run.mkdir(parents=True)
+    for csv in study.glob("*.csv"):
+        (run / csv.name).write_bytes(csv.read_bytes())
+    (study / "observations.csv").write_text("retained default\n")
+    config = {"figures": {"enabled": ["waypoint_paths"], "dpi": 96}}
+    if collection != "output/collection":
+        config.update(project_root=str(tmp_path), output_dir=str(run))
+    (run / "config_snapshot.json").write_text(json.dumps(config))
+    _, entries = _prepare_figures(run, config, ("waypoint_paths",), DEFAULT_PALETTE)
+    expected = (run / "observations.csv").relative_to(tmp_path).as_posix()
+    assert entries[0].source == expected
+    actual = generate_figures(run, tmp_path / "output/figures")
+    row = json.loads(actual["registry"].read_text())["entries"][0]
+    assert row["source"] == expected
+    assert (
+        row["source_sha256"]
+        == hashlib.sha256((run / "observations.csv").read_bytes()).hexdigest()
+    )
+    assert (
+        row["source_sha256"]
+        != hashlib.sha256((study / "observations.csv").read_bytes()).hexdigest()
+    )
