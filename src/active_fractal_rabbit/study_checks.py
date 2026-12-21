@@ -34,6 +34,7 @@ from .objectives import skill_score
 from .poisoning_robustness import POISONING_ROBUSTNESS_SCHEMA
 from .artifact_checks import _expect, _flag, _number, _require, _unique_object
 from .integrity_checks import validate_integrity
+from .privacy_utility_frontier import REID_RISK_CEILING, UTILITY_FLOOR_BITS
 from .privacy_utility_repeats import PRIVACY_UTILITY_REPEATS_SCHEMA, _ranges
 from .robustness import summarize_variance_bands
 
@@ -170,6 +171,38 @@ def _ledger(data: dict) -> None:
             _expect(data[block], q=cutoff)
 
 
+def _grid_decisions(row: dict, bins: list[int]) -> None:
+    """A necessary endpoint order cannot establish an all-grid trend."""
+    steps = row["grid_measurements"]
+    _require([r["spatial_bins"] for r in steps] == bins, "inconsistent privacy grids")
+    utility = [_number(r["excess_utility_bits"], "excess_utility_bits") for r in steps]
+    risk = [
+        _number(r["reid_event_uniqueness"], "reid_event_uniqueness", 0, 1)
+        for r in steps
+    ]
+    sd = [_number(r["shuffle_floor_sd"], "shuffle_floor_sd", 0) for r in steps]
+    for key in ("finest_reid_event_uniqueness", "coarsest_reid_event_uniqueness"):
+        _number(row[key], key, 0, 1)
+    _number(row["max_shuffle_floor_sd"], "max_shuffle_floor_sd", 0)
+    utility_falls = all(a >= b - 1e-9 for a, b in zip(utility, utility[1:]))
+    risk_falls = all(a >= b - 1e-9 for a, b in zip(risk, risk[1:]))
+    _expect(
+        row,
+        finest_excess_utility_bits=utility[0],
+        coarsest_excess_utility_bits=utility[-1],
+        finest_reid_event_uniqueness=risk[0],
+        coarsest_reid_event_uniqueness=risk[-1],
+        max_shuffle_floor_sd=max(sd),
+        utility_monotone_decreasing=utility_falls,
+        risk_monotone_decreasing=risk_falls,
+        graceful_degradation_tradeoff=utility_falls and risk_falls,
+        min_collection_found=any(
+            u >= UTILITY_FLOOR_BITS and r < REID_RISK_CEILING
+            for u, r in zip(utility, risk, strict=True)
+        ),
+    )
+
+
 def _privacy(data: dict, variance: dict) -> None:
     draws = variance["realizations"]
     _require(isinstance(draws, list) and draws, "missing variance realizations")
@@ -201,10 +234,29 @@ def _privacy(data: dict, variance: dict) -> None:
     )
     _expect(rows[0], status="completed")
     canonical = rows[0]["content_sha256"]
+    bins = data["grid_regimes"]
+    _require(
+        isinstance(bins, list)
+        and len(bins) >= 2
+        and all(type(b) is int and b > 0 for b in bins)
+        and all(a > b for a, b in zip(bins, bins[1:])),
+        "invalid privacy grid_regimes",
+    )
     completed, fingerprints = [], {}
+    parsed_by_file, first_seen = {}, {}
     for index, row in enumerate(rows):
         name = row["realization_id"]
         expected = sources[name]["sha256"] if index else canonical
+        parsed = (
+            sources[name]["observations_sha256"]
+            if index
+            else row["observations_sha256"]
+        )
+        _require(
+            re.fullmatch("[a-f0-9]{64}", parsed)
+            and parsed_by_file.setdefault(expected, parsed) == parsed,
+            f"{name} invalid parsed observations",
+        )
         _require(re.fullmatch("[a-f0-9]{64}", expected), f"{name} invalid sha256")
         if row["status"] == "unavailable":
             _require(
@@ -218,8 +270,11 @@ def _privacy(data: dict, variance: dict) -> None:
             row,
             status="completed",
             content_sha256=expected,
-            duplicate_of_canonical=bool(index and expected == canonical),
+            observations_sha256=parsed,
+            duplicate_of=first_seen.get(parsed),
+            duplicate_of_canonical=first_seen.get(parsed) == "canonical_fixture",
         )
+        first_seen.setdefault(parsed, name)
         _require(
             lane != "fixture" or expected == canonical, f"{name} differs from fixture"
         )
@@ -229,27 +284,19 @@ def _privacy(data: dict, variance: dict) -> None:
             and fingerprints.setdefault(expected, md5) == md5,
             f"{name} inconsistent content_md5",
         )
-        utility = _flag(row, "utility_monotone_decreasing")
-        risk = _flag(row, "risk_monotone_decreasing")
-        _expect(row, graceful_degradation_tradeoff=utility and risk)
-        for field in (
-            "finest_excess_utility_bits",
-            "coarsest_excess_utility_bits",
-            "finest_reid_event_uniqueness",
-            "coarsest_reid_event_uniqueness",
-            "max_shuffle_floor_sd",
-        ):
-            _number(row[field], field)
+        _grid_decisions(row, bins)
         completed.append(row)
 
-    distinct = len(fingerprints)
+    distinct = len(first_seen)
     _require(
-        len(set(fingerprints.values())) == distinct, "conflicting content fingerprints"
+        len(set(fingerprints.values())) == len(fingerprints),
+        "conflicting content fingerprints",
     )
     complete = len(rows) == len(completed)
     graceful = sum(r["graceful_degradation_tradeoff"] for r in completed)
     minimum = sum(_flag(r, "min_collection_found") for r in completed)
     status = "complete" if distinct > 1 else "complete_duplicate_reruns_only"
+    repeated = lane == "external" and complete and distinct - 1 == count and count >= 2
     _expect(
         data,
         status=status if complete else "partial_repeats_unavailable",
@@ -257,15 +304,18 @@ def _privacy(data: dict, variance: dict) -> None:
         completed_count=len(completed),
         unavailable_count=len(rows) - len(completed),
         distinct_draws=distinct,
+        distinct_variance_inputs=distinct - 1,
+        producer_bound_count=len(completed) - 1,
+        distinct_current_repeats=repeated,
         duplicate_of_canonical_count=sum(
             r["duplicate_of_canonical"] for r in completed
         ),
-        independent_repeats=distinct > 1,
+        independent_repeats=False if distinct < len(completed) else None,
         n_graceful_degradation=graceful,
         n_min_collection_found=minimum,
         ranges=_ranges(completed),
-        can_claim_graceful_repeated_tradeoff=distinct > 1 and graceful == len(rows),
-        can_claim_min_collection_replicates=distinct > 1 and minimum == len(rows),
+        can_claim_graceful_repeated_tradeoff=repeated and graceful == len(rows),
+        can_claim_min_collection_replicates=repeated and minimum == len(rows),
     )
 
 
@@ -415,7 +465,13 @@ def load_checked_study(runs: Path, *, digests: dict[str, str] | None = None) -> 
     }
     checks = {
         "multiplicity_ledger": _ledger,
-        "poisoning_robustness": lambda data: validate_integrity(data, lane="fixture"),
+        "poisoning_robustness": lambda data: validate_integrity(
+            data,
+            lane="fixture",
+            observations_sha256=payloads["privacy_utility_frontier_repeats"]["rows"][0][
+                "observations_sha256"
+            ],
+        ),
         "anticipatory_analysis": _anticipatory,
         "factorial_pymdp_analysis_fixture": _factorial,
     }

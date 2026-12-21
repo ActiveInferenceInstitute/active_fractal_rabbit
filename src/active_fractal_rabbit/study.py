@@ -518,6 +518,9 @@ class Study:
                 "completed_count",
                 "unavailable_count",
                 "independent_repeats",
+                "distinct_current_repeats",
+                "distinct_variance_inputs",
+                "producer_bound_count",
             ),
         )
         yield Stage(

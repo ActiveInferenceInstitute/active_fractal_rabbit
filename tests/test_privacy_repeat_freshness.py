@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -132,7 +133,12 @@ def test_complete_distinct_generation_and_standalone_discovery(repo_sandbox):
     assert bound["all_required_completed"]
     assert bound["generation_id"] == draws.generation_id
     assert bound["rows"][1]["source"] == str(distinct)
-    assert bound["independent_repeats"]
+    assert bound["independent_repeats"] is None
+    assert bound["distinct_variance_inputs"] == 1
+    assert bound["producer_bound_count"] == 0
+    assert not bound["distinct_current_repeats"]
+    assert not bound["can_claim_min_collection_replicates"]
+    assert not bound["can_claim_graceful_repeated_tradeoff"]
     standalone = privacy_utility_frontier_repeats(
         config, realization_count=1, grid_regimes=(4, 2), n_shuffle=2
     )
@@ -140,6 +146,100 @@ def test_complete_distinct_generation_and_standalone_discovery(repo_sandbox):
     assert standalone["input_mode"] == "standalone_discovery"
     assert standalone["generation_id"] is None
     assert standalone["rows"][1]["source"] != str(distinct)
+
+
+@pytest.mark.parametrize("use_canonical", [True, False])
+def test_file_format_and_reused_sources_do_not_supply_new_draws(
+    repo_sandbox, use_canonical
+):
+    config = _prepare(repo_sandbox)
+    name = (
+        "fractalrabbit_sample.csv"
+        if use_canonical
+        else "fractalrabbit_sample_large.csv"
+    )
+    source = repo_sandbox / "data/fixtures" / name
+    copy = repo_sandbox / "alternate.csv"
+    copy.write_bytes(source.read_text().replace("\n", "\r\n").encode())
+    assert file_sha256(source) != file_sha256(copy)
+    generation = VarianceGeneration("external", 2)
+    for i, path in enumerate((copy, copy if use_canonical else source), 1):
+        generation.sources[f"variance_realization_{i}"] = path, file_sha256(path)
+    audit = privacy_utility_frontier_repeats(
+        config, generation=generation, grid_regimes=(4, 2), n_shuffle=2
+    )
+    assert audit["completed_count"] == 3
+    assert not audit["independent_repeats"]
+    assert not audit["can_claim_min_collection_replicates"]
+    assert not audit["can_claim_graceful_repeated_tradeoff"]
+    assert audit["distinct_draws"] == (1 if use_canonical else 2)
+    assert audit["distinct_variance_inputs"] == (0 if use_canonical else 1)
+    assert audit["duplicate_of_canonical_count"] == (2 if use_canonical else 0)
+    assert audit["rows"][2]["duplicate_of"] == (
+        "canonical_fixture" if use_canonical else "variance_realization_1"
+    )
+
+
+def test_repeat_decisions_require_the_two_current_producer_results(
+    repo_sandbox, monkeypatch
+):
+    """Exercise the receipt handoff with test-only variations of the checked rows."""
+    from active_fractal_rabbit import pipeline
+    from active_fractal_rabbit.robustness import run_and_write_variance_bands
+    from active_fractal_rabbit.study_checks import _privacy
+
+    source = repo_sandbox / "data/fixtures/fractalrabbit_sample_large.csv"
+    fixture_config = repo_sandbox / "configs/default.yaml"
+    generation = VarianceGeneration("external", 2)
+
+    def produce(config, config_path):
+        path = config.output_dir / "observations.csv"
+        path.parent.mkdir(parents=True)
+        # Distinct measured input rows do not demonstrate statistical independence.
+        index = int(config.run_id.rsplit("_", 1)[-1])
+        content = source.read_text().splitlines()
+        parts = content[index].split(",")
+        parts[2] = str(float(parts[2]) + 0.01 * index)
+        content[index] = ",".join(parts)
+        path.write_text("\n".join(content) + "\n")
+        return SimpleNamespace(
+            run_id=config.run_id,
+            observations_path=path,
+            metadata={
+                "fractalrabbit_execution": "external",
+                "observation_bundle": {"xy_sha256": file_sha256(path)},
+            },
+        )
+
+    monkeypatch.setattr(pipeline, "run_pipeline", produce)
+    variance_path = run_and_write_variance_bands(
+        repo_sandbox / "configs/fractalrabbit_external.yaml",
+        repo_sandbox / "variance.json",
+        n_realizations=2,
+        generation=generation,
+    )
+    variance = json.loads(variance_path.read_text())
+
+    def audit():
+        return privacy_utility_frontier_repeats(
+            fixture_config, generation=generation, grid_regimes=(4, 2), n_shuffle=2
+        )
+
+    verified = audit()
+    _privacy(verified, variance)
+    assert verified["distinct_variance_inputs"] == verified["producer_bound_count"] == 2
+    assert verified["distinct_current_repeats"] is True
+    assert verified["independent_repeats"] is None
+    assert verified["can_claim_min_collection_replicates"] is True
+    assert verified["can_claim_graceful_repeated_tradeoff"] is True
+    generation.observations_sha256.clear()
+    unverified = audit()
+    assert unverified["distinct_draws"] == verified["distinct_draws"]
+    assert not unverified["distinct_current_repeats"]
+    assert not unverified["can_claim_min_collection_replicates"]
+    assert not unverified["can_claim_graceful_repeated_tradeoff"]
+    with pytest.raises(ValueError, match="producer_bound_count"):
+        _privacy(unverified, variance)
 
 
 def test_study_report_separates_duplicate_runs_from_incomplete_audit(

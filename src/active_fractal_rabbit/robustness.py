@@ -11,7 +11,7 @@ from statistics import median
 from uuid import uuid4
 
 from .config import derived_run
-from .fractalrabbit import file_sha256
+from .fractalrabbit import file_sha256, waypoint_sha256
 
 
 def empirical_interval(values: Iterable[float]) -> dict[str, float]:
@@ -205,6 +205,7 @@ class VarianceGeneration:
     n_realizations: int
     generation_id: str = field(default_factory=lambda: uuid4().hex, init=False)
     sources: dict[str, tuple[Path, str]] = field(default_factory=dict, init=False)
+    observations_sha256: dict[str, str] = field(default_factory=dict, init=False)
 
 
 def write_variance_bands(
@@ -218,7 +219,11 @@ def write_variance_bands(
         payload["generation_id"] = generation.generation_id
         payload["execution"] = generation.execution
         payload["observation_sources"] = {
-            name: {"path": str(path), "sha256": digest}
+            name: {
+                "path": str(path),
+                "sha256": digest,
+                "observations_sha256": generation.observations_sha256[name],
+            }
             for name, (path, digest) in generation.sources.items()
         }
     out = Path(out_path)
@@ -262,6 +267,7 @@ def run_and_write_variance_bands(
         generation.execution != base.fractalrabbit.execution
         or generation.n_realizations != n_realizations
         or generation.sources
+        or generation.observations_sha256
     ):
         raise ValueError(
             "variance generation must be fresh and match the selected lane and count"
@@ -285,10 +291,16 @@ def run_and_write_variance_bands(
                 raise ValueError(
                     f"variance result does not match the current run: {run_id}"
                 )
-            generation.sources[run_id] = source, digest
         sequence = discretize_observations(
             parse_waypoint_csv(result.observations_path), cfg.inference
         )
+        if generation is not None:
+            if source.is_symlink() or file_sha256(source) != digest:
+                raise ValueError(f"variance observations changed during read: {run_id}")
+            generation.sources[run_id] = source, digest
+            generation.observations_sha256[run_id] = waypoint_sha256(
+                sequence.observations
+            )
         pomdp = build_pomdp(sequence, cfg.inference.smoothing)
         anticipatory = run_anticipatory_analysis(
             sequence,

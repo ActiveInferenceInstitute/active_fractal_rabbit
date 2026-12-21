@@ -135,7 +135,7 @@ def privacy_utility_frontier(
     """Compute the paired predictive-utility / re-identification-risk frontier over grids."""
 
     from .config import load_config
-    from .fractalrabbit import parse_waypoint_csv
+    from .fractalrabbit import parse_waypoint_csv, waypoint_sha256
     from .observations import discretize_observations
 
     base_config = load_config(config_path)
@@ -253,6 +253,7 @@ def privacy_utility_frontier(
     return {
         "schema": PRIVACY_UTILITY_FRONTIER_SCHEMA,
         "source": str(obs_path),
+        "observations_sha256": waypoint_sha256(observations),
         "smoothing": smoothing,
         "n_shuffle_trials": int(n_shuffle),
         "grid_regimes": list(grid_regimes),
