@@ -148,6 +148,8 @@ def privacy_utility_frontier(
     observations = parse_waypoint_csv(obs_path)
     smoothing = float(base_config.inference.model.smoothing)
 
+    # Persist the measured values. Display rounding must not cross the inclusive
+    # utility floor or the strict uniqueness ceiling during a later replay.
     rows: list[dict[str, object]] = []
     for bins in grid_regimes:
         inference_config = build_inference_config(config_path, spatial_bins=bins)
@@ -168,15 +170,15 @@ def privacy_utility_frontier(
                 "regime": f"grid_{bins}x{bins}",
                 "spatial_bins": int(bins),
                 "n_states": n_states,
-                "resolved_bits": round(resolved, 6),
-                "shuffle_floor_bits": round(shuffle_floor, 6),
-                "shuffle_floor_sd": round(shuffle_floor_sd, 6),
-                "excess_utility_bits": round(resolved - shuffle_floor, 6),
-                "reid_event_uniqueness": round(
-                    event_uniqueness(traveller_ids, cells, time_bins), 6
+                "resolved_bits": float(resolved),
+                "shuffle_floor_bits": float(shuffle_floor),
+                "shuffle_floor_sd": float(shuffle_floor_sd),
+                "excess_utility_bits": float(resolved - shuffle_floor),
+                "reid_event_uniqueness": float(
+                    event_uniqueness(traveller_ids, cells, time_bins)
                 ),
-                "co_travel_coincidence": round(
-                    co_travel_coincidence_rate(traveller_ids, cells, time_bins), 6
+                "co_travel_coincidence": float(
+                    co_travel_coincidence_rate(traveller_ids, cells, time_bins)
                 ),
             }
         )
@@ -237,7 +239,7 @@ def privacy_utility_frontier(
         else 0.0,
         # the binding constraint when no operating point exists: the lowest re-id achieved by any
         # utility-bearing grid (so the honest null can say *why* — re-id floors above the ceiling).
-        "min_reid_among_useful_grids": round(
+        "min_reid_among_useful_grids": float(
             min(
                 (
                     float(r["reid_event_uniqueness"])
@@ -245,8 +247,7 @@ def privacy_utility_frontier(
                     if float(r["excess_utility_bits"]) >= UTILITY_FLOOR_BITS
                 ),
                 default=0.0,
-            ),
-            6,
+            )
         ),
     }
 
@@ -262,11 +263,11 @@ def privacy_utility_frontier(
         "risk_monotone_decreasing": bool(risk_monotone),
         "graceful_degradation_tradeoff": bool(utility_monotone and risk_monotone),
         "min_collection_operating_point": min_collection,
-        "max_shuffle_floor_sd": round(max_floor_sd, 6),
-        "finest_excess_utility_bits": round(excess[0], 6) if excess else 0.0,
-        "coarsest_excess_utility_bits": round(coarsest_excess, 6),
-        "finest_reid_event_uniqueness": round(risk[0], 6) if risk else 0.0,
-        "coarsest_reid_event_uniqueness": round(risk[-1], 6) if risk else 0.0,
+        "max_shuffle_floor_sd": float(max_floor_sd),
+        "finest_excess_utility_bits": float(excess[0]) if excess else 0.0,
+        "coarsest_excess_utility_bits": float(coarsest_excess),
+        "finest_reid_event_uniqueness": float(risk[0]) if risk else 0.0,
+        "coarsest_reid_event_uniqueness": float(risk[-1]) if risk else 0.0,
         "boundary": (
             "Synthetic-data software measurement on the pinned generator. Predictive utility is "
             "resolution-fair (bits pinned beyond chance) and shuffle-corrected (beyond static "

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .config import load_config
+from .external_realizations import fixture_digests
 from .fractalrabbit import file_sha256
 from .robustness import VarianceGeneration
 from .privacy_utility_frontier import (
@@ -154,6 +155,9 @@ def privacy_utility_frontier_repeats(
         row["duplicate_of_canonical"] = row["duplicate_of"] == "canonical_fixture"
         first_seen.setdefault(digest, row["realization_id"])
     distinct_draws = len(first_seen)
+    # Exclude the configured input and both shipped samples by parsed identity.
+    excluded = fixture_digests(cfg)
+    distinct_nonfixture = len(first_seen.keys() - excluded)
     duplicate_of_canonical_count = sum(
         1 for row in completed if row.get("duplicate_of_canonical")
     )
@@ -167,7 +171,7 @@ def privacy_utility_frontier_repeats(
     distinct_current_repeats = bool(
         generation is not None
         and generation.execution == "external"
-        and bound_count == realization_count == distinct_draws - 1
+        and bound_count == realization_count == distinct_nonfixture
         and realization_count >= 2
     )
 
@@ -208,6 +212,8 @@ def privacy_utility_frontier_repeats(
         "all_required_completed": all_required_completed,
         "distinct_draws": distinct_draws,
         "distinct_variance_inputs": distinct_draws - 1,
+        "fixture_observations_sha256": sorted(excluded),
+        "distinct_nonfixture_inputs": distinct_nonfixture,
         "producer_bound_count": bound_count,
         "distinct_current_repeats": distinct_current_repeats,
         "duplicate_of_canonical_count": duplicate_of_canonical_count,
@@ -347,8 +353,8 @@ def _ranges(rows: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
     for field in fields:
         values = [_float(row.get(field)) for row in rows]
         ranges[field] = {
-            "min": round(min(values), 6) if values else 0.0,
-            "max": round(max(values), 6) if values else 0.0,
+            "min": min(values) if values else 0.0,
+            "max": max(values) if values else 0.0,
         }
     return ranges
 
@@ -365,7 +371,7 @@ def _content_md5(path: Path) -> str:
 
 def _float(value: object) -> float:
     try:
-        return round(float(value), 6)
+        return float(value)
     except (TypeError, ValueError):
         return 0.0
 

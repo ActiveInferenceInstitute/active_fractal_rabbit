@@ -312,7 +312,27 @@ def _privacy(data: dict, variance: dict) -> None:
     graceful = sum(r["graceful_degradation_tradeoff"] for r in completed)
     minimum = sum(_flag(r, "min_collection_found") for r in completed)
     status = "complete" if distinct > 1 else "complete_duplicate_reruns_only"
-    repeated = lane == "external" and complete and distinct - 1 == count and count >= 2
+    # A portable review never follows paths from the receipt. A positive
+    # external claim requires the producer's complete fixture exclusions.
+    excluded = data.get("fixture_observations_sha256")
+    nonfixture = 0
+    if (
+        lane == "external"
+        or excluded is not None
+        or "distinct_nonfixture_inputs" in data
+    ):
+        _require(
+            isinstance(excluded, list)
+            and rows[0]["observations_sha256"] in excluded
+            and all(
+                isinstance(d, str) and re.fullmatch("[a-f0-9]{64}", d) for d in excluded
+            )
+            and sorted(set(excluded)) == excluded,
+            "invalid fixture exclusions",
+        )
+        nonfixture = len(first_seen.keys() - set(excluded))
+        _expect(data, distinct_nonfixture_inputs=nonfixture)
+    repeated = lane == "external" and complete and nonfixture == count and count >= 2
     _expect(
         data,
         status=status if complete else "partial_repeats_unavailable",
