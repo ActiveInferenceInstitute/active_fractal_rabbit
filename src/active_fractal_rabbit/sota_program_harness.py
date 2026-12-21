@@ -875,7 +875,7 @@ def gate_payload(gate: GateResult) -> dict[str, object]:
             "mean_difference_nats_fair_minus_aif": round(lr.mean_difference_nats, 6),
             "clustered_ci_low": round(lr.clustered_ci_low, 6),
             "clustered_ci_high": round(lr.clustered_ci_high, 6),
-            "one_sided_p": round(lr.one_sided_p, 6),
+            "one_sided_p": float(lr.one_sided_p),
             "aif_beats_strongest_fair": lr.aif_beats_strongest_fair,
             "leakage_floor_ok": lr.leakage_floor_ok,
             "candidate_rows": [

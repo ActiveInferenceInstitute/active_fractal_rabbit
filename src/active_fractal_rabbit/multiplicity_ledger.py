@@ -23,6 +23,8 @@ import math
 from dataclasses import dataclass
 from pathlib import Path
 
+from .artifact_checks import _expect, _number, _require, _unique_object
+
 MULTIPLICITY_LEDGER_SCHEMA = "active-fractal-rabbit-multiplicity-ledger-v1"
 
 DEFAULT_ALPHA = 0.05
@@ -137,8 +139,8 @@ def read_comparison_artifact(path: Path, *, expected_sha256: str | None = None) 
             f"comparison artifact changed after family validation: {path}"
         )
     try:
-        data = json.loads(raw)
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        data = json.loads(raw, object_pairs_hook=_unique_object)
+    except ValueError as exc:
         raise MultiplicityLedgerError(f"malformed artifact {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise MultiplicityLedgerError(f"artifact {path} is not a JSON object")
@@ -152,6 +154,65 @@ def _artifact_sha256(path: Path) -> str:
     except OSError as exc:
         raise MultiplicityLedgerError(
             f"missing or unreadable comparison artifact: {path}"
+        ) from exc
+
+
+def _primary_roster(parameters: dict, key: str, rows: dict, field: str) -> None:
+    """Check declared tests before any filtering, including failed comparisons."""
+    try:
+        if not isinstance(parameters, dict):
+            raise ValueError("malformed run parameters")
+        if key not in parameters and "canonical" not in parameters:
+            # Some historical inputs have no declared roster.
+            return
+        ids = parameters[key]
+        if (
+            not isinstance(ids, list)
+            or not ids
+            or not all(isinstance(i, str) and i for i in ids)
+            or len(set(ids)) != len(ids)
+            or set(rows) != set(ids)
+        ):
+            raise ValueError("declared and observed IDs differ")
+        for name in ids:
+            _number(rows[name][field], f"{name} {field}", 0, 1)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise MultiplicityLedgerError(f"incomplete primary {key}: {exc}") from exc
+
+
+def _primary_realizations(regime: dict) -> None:
+    """Verify the maximum tail against every declared realization, when present."""
+    params = regime.get("run_parameters", {})
+    if "realization_seeds" not in params:
+        return
+    try:
+        ids, seeds = params["regime_ids"], params["realization_seeds"]
+        expected = {(name, seed) for name in ids for seed in seeds}
+        draws = regime["realization_summaries"]
+        if (
+            not seeds
+            or any(type(seed) is not int or seed < 0 for seed in seeds)
+            or len(set(seeds)) != len(seeds)
+            or len(draws) != len(expected)
+            or {(r["regime_id"], r["realization_seed"]) for r in draws} != expected
+        ):
+            raise ValueError("incomplete realization grid")
+        for name in ids:
+            summary = regime["regime_summaries"][name]
+            tail = max(
+                _number(r["one_sided_p"], "one_sided_p", 0, 1)
+                for r in draws
+                if r["regime_id"] == name
+            )
+            if (
+                summary["n_realizations"] != len(seeds)
+                or summary["realization_seeds"] != seeds
+                or summary[REGIME_P_FIELD] != tail
+            ):
+                raise ValueError(f"{name} disagrees with realization tails or seeds")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise MultiplicityLedgerError(
+            f"inconsistent primary regime results: {exc}"
         ) from exc
 
 
@@ -179,6 +240,10 @@ def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
         raise MultiplicityLedgerError(
             "aif_regime_search.json regime_summaries malformed"
         )
+    _primary_roster(
+        regime_run_parameters, "regime_ids", regime_summaries, REGIME_P_FIELD
+    )
+    _primary_realizations(regime)
     for regime_id in sorted(regime_summaries):
         summary = regime_summaries[regime_id]
         if not isinstance(summary, dict) or REGIME_P_FIELD not in summary:
@@ -190,7 +255,7 @@ def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
                 description=f"AIF beats every fair baseline in synthetic regime {regime_id}",
                 mean_advantage_nats=float(summary.get("mean_advantage_nats", 0.0)),
                 clustered_ci_low=float(summary.get("min_clustered_ci_low", 0.0)),
-                one_sided_p=float(summary[REGIME_P_FIELD]),
+                one_sided_p=_number(summary[REGIME_P_FIELD], REGIME_P_FIELD, 0, 1),
                 individually_clears=bool(summary.get("gate_clears", False)),
                 n_holdout_travellers=None,
                 n_boot=regime_n_boot,
@@ -212,6 +277,7 @@ def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
     lanes = sota.get("lanes", {})
     if not isinstance(lanes, dict):  # pragma: no cover - defensive
         raise MultiplicityLedgerError("sota_program_gate.json lanes malformed")
+    _primary_roster(sota_run_parameters, "lanes", lanes, "one_sided_p")
     for lane_id in sorted(lanes):
         lane = lanes[lane_id]
         if not isinstance(lane, dict) or "one_sided_p" not in lane:
@@ -225,7 +291,7 @@ def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
                     lane.get("mean_difference_nats_fair_minus_aif", 0.0)
                 ),
                 clustered_ci_low=float(lane.get("clustered_ci_low", 0.0)),
-                one_sided_p=float(lane["one_sided_p"]),
+                one_sided_p=_number(lane["one_sided_p"], "one_sided_p", 0, 1),
                 individually_clears=bool(lane.get("aif_beats_strongest_fair", False)),
                 n_holdout_travellers=(
                     int(lane["n_holdout_travellers"])
@@ -317,7 +383,7 @@ def _diagnostic_comparisons(runs: Path, regime: dict, sota: dict) -> list[Compar
                     ),
                     clustered_ci_low=float(lane["clustered_ci_low"]),
                     clustered_ci_high=float(lane["clustered_ci_high"]),
-                    one_sided_p=float(lane["one_sided_p"]),
+                    one_sided_p=_number(lane["one_sided_p"], "one_sided_p", 0, 1),
                     individually_clears=bool(lane["aif_beats_strongest_fair"]),
                     n_holdout_travellers=int(lane["n_holdout_travellers"]),
                     n_boot=int(run["n_boot"]),
@@ -362,8 +428,8 @@ def _diagnostic_comparisons(runs: Path, regime: dict, sota: dict) -> list[Compar
             if (
                 summary["n_realizations"] != len(seeds)
                 or summary["realization_seeds"] != seeds
-                or float(summary[REGIME_P_FIELD])
-                != max(float(row["one_sided_p"]) for row in rows)
+                or _number(summary[REGIME_P_FIELD], REGIME_P_FIELD, 0, 1)
+                != max(_number(row["one_sided_p"], "one_sided_p", 0, 1) for row in rows)
                 or bool(summary["gate_clears"])
                 != (
                     bool(summary["eligible_for_regime_sota"])
@@ -422,6 +488,82 @@ def diagnostic_family_evidence(runs_dir: str | Path, ledger: dict) -> dict:
         return {"status": "unavailable_or_stale", "current": False, "reason": str(exc)}
 
 
+def _verified_sign_grid(data: dict) -> tuple[int, bool, float]:
+    """Reconstruct unanimity from distinct seed-by-level cells, excluding clean reports."""
+    if not any(
+        key in data
+        for key in (
+            "cross_realization_draw_rows",
+            "cross_realization_rows",
+            "cross_realization_generator_seeds",
+            "cross_realization_eps_levels",
+        )
+    ):
+        # Counts alone remain readable but cannot establish a sign decision.
+        return 0, False, 0.0
+    try:
+        rows = data["cross_realization_draw_rows"]
+        summary = data["cross_realization_rows"]
+        levels = [r["eps"] for r in summary]
+        seeds = sorted({r["generator_seed"] for r in rows})
+        _require(
+            seeds
+            and all(
+                type(r["generator_seed"]) is int and r["generator_seed"] >= 0
+                for r in rows
+            ),
+            "invalid generator seeds",
+        )
+        _require(levels and len(levels) == len(set(levels)), "duplicate noise levels")
+        for level in levels:
+            _number(level, "eps", 0, 1)
+        _expect(data, cross_realization_n_draws=len(seeds))
+        if (
+            "cross_realization_generator_seeds" in data
+            or "cross_realization_eps_levels" in data
+        ):
+            declared = data["cross_realization_generator_seeds"]
+            _require(
+                isinstance(declared, list)
+                and all(type(s) is int for s in declared)
+                and sorted(declared) == seeds,
+                "inconsistent draw IDs",
+            )
+            _expect(data, cross_realization_eps_levels=levels)
+        if "rows" in data:
+            _require(
+                levels == [r["eps"] for r in data["rows"]],
+                "noise levels differ from the primary sweep",
+            )
+        cells = {}
+        for r in rows:
+            key = (r["generator_seed"], _number(r["eps"], "eps", 0, 1))
+            _require(key not in cells, "duplicate seed and noise level")
+            cells[key] = _number(r["aif_advantage_over_hard_nats"], "mean advantage")
+        _require(
+            set(cells) == {(seed, level) for seed in seeds for level in levels},
+            "incomplete grid",
+        )
+        noisy_fractions = []
+        for r in summary:
+            values = [cells[seed, r["eps"]] for seed in seeds]
+            fraction = sum(v > 0 for v in values) / len(seeds)
+            _expect(r, n_generator_draws=len(seeds), fraction_draws_positive=fraction)
+            if r["eps"] > 0:
+                noisy_fractions.append(fraction)
+        minimum = min(noisy_fractions, default=0.0)
+        _expect(
+            data,
+            cross_realization_sign_stable_under_noise=minimum == 1,
+            cross_realization_min_fraction_positive_under_noise=minimum,
+        )
+        return len(seeds), minimum == 1, minimum
+    except (TypeError, KeyError, ValueError, ArithmeticError) as exc:
+        raise MultiplicityLedgerError(
+            f"invalid partial-observability draw grid: {exc}"
+        ) from exc
+
+
 def _partial_observability_entry(
     runs_dir: Path, *, family_size: int, alpha: float
 ) -> dict:
@@ -429,14 +571,10 @@ def _partial_observability_entry(
 
     path = runs_dir / "partial_observability_analysis.json"
     data = read_comparison_artifact(path)
-    n_draws = int(data.get("cross_realization_n_draws", 0))
-    sign_stable = bool(data.get("cross_realization_sign_stable_under_noise", False))
-    min_fraction_positive = float(
-        data.get("cross_realization_min_fraction_positive_under_noise", 0.0)
-    )
+    n_draws, sign_stable, min_fraction_positive = _verified_sign_grid(data)
     max_noise_advantage = float(data.get("max_noise_advantage_nats", 0.0))
-    # Sign-test bound for unanimous direction across D independent draws under H0 (each draw
-    # 50/50): 0.5 ** D. This is conservative — it ignores the within-draw resampling evidence.
+    # Probability of unanimity in one direction conditional on a fixed count
+    # under independent, equally likely signs. Selection is not adjusted here.
     sign_test_bound = 0.5**n_draws if n_draws > 0 else 1.0
     bonferroni_threshold = alpha / family_size if family_size > 0 else alpha
     # How many unanimous draws the sign-test alone would need to clear that threshold —
@@ -448,7 +586,10 @@ def _partial_observability_entry(
     )
     return {
         "in_inferential_bootstrap_family": False,
-        "criterion": "unanimous sign-stability across independent generator draws",
+        "criterion": "exploratory unanimity across distinct generator seeds",
+        "draw_grid_verified": bool(n_draws),
+        "n_distinct_generator_seeds": n_draws,
+        "independence_assumed": True,
         "n_independent_draws": n_draws,
         "sign_stable_under_noise": sign_stable,
         "min_within_draw_fraction_positive": round(min_fraction_positive, 6),
@@ -463,10 +604,11 @@ def _partial_observability_entry(
             "The posterior predictive distribution minimizes expected log loss under "
             "the fitted model. Strict improvement requires distinct predictions. "
             "The sign bound assumes independent, equally likely signs and applies "
-            "to unanimity in the prespecified direction."
+            "to unanimity in the specified direction at a fixed draw count. "
+            "The exploratory selection among inspected draw counts is unadjusted."
         ),
         "boundary": (
-            "Separate replication check under a known synthetic emission. "
+            "Exploratory sensitivity check under a known synthetic emission. "
             "The Bonferroni reference threshold uses the bootstrap family size. "
             "It does not establish superiority over other belief filters."
         ),
@@ -518,6 +660,7 @@ def build_multiplicity_ledger(
                 "mean_advantage_nats": round(comp.mean_advantage_nats, 6),
                 "clustered_ci_low": round(comp.clustered_ci_low, 6),
                 "uncorrected_p": round(comp.one_sided_p, 6),
+                "bootstrap_p": comp.one_sided_p,
                 # Threshold-only decisions use the same precision as the gate.
                 "raw_below_alpha": bool(comp.one_sided_p < alpha),
                 "holm_meets_threshold": bool(holm_p <= alpha),
@@ -657,7 +800,7 @@ def build_multiplicity_ledger(
     else:
         decision = "meets" if partial_obs["survives_family_bonferroni"] else "exceeds"
         replication = (
-            f"The separate sign check found unanimity across {draws} draws. "
+            f"The exploratory sign check found unanimity across {draws} distinct seeds. "
             f"The one-sided probability bound {decision} the Bonferroni reference cutoff."
         )
     verdict = (
@@ -671,6 +814,7 @@ def build_multiplicity_ledger(
 
     return {
         "schema": MULTIPLICITY_LEDGER_SCHEMA,
+        "probability_precision": "producer",
         "alpha": alpha,
         "fdr_q": fdr_q,
         "input_runs_dir": str(runs.resolve()),

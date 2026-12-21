@@ -7,10 +7,14 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from study_fixtures import sign_grid
 
 from active_fractal_rabbit.figure_renderers.evidence import _decision_totals
 from active_fractal_rabbit.manuscript_variables import _sparsity_table
-from active_fractal_rabbit.multiplicity_ledger import build_multiplicity_ledger
+from active_fractal_rabbit.multiplicity_ledger import (
+    build_multiplicity_ledger,
+    MultiplicityLedgerError,
+)
 from active_fractal_rabbit.power_analysis import traveller_clustered_bootstrap_stats
 from active_fractal_rabbit.study_checks import _ledger
 from active_fractal_rabbit.variable_provenance import (
@@ -66,13 +70,7 @@ def _summary(root: Path, *, draws=8, unanimous=False, **options):
         "regime_switch_phase_diagnostic",
         {"segments": [{"one_sided_p_aif_better": mixed["one_sided_p"]}]},
     )
-    save(
-        "partial_observability_analysis",
-        {
-            "cross_realization_n_draws": draws,
-            "cross_realization_sign_stable_under_noise": unanimous,
-        },
-    )
+    save("partial_observability_analysis", sign_grid(draws, unanimous))
     return build_multiplicity_ledger(root, **options)
 
 
@@ -115,6 +113,11 @@ def test_threshold_flags_are_decided_before_display_rounding(tmp_path):
     )
     assert positive["uncorrected_p"] > cutoff
     assert positive["raw_below_alpha"]
+    assert positive["bootstrap_p"] == floor
+    positive["raw_below_alpha"] = False
+    data["n_raw_below_alpha"] -= 1
+    with pytest.raises(ValueError, match="raw_below_alpha"):
+        _ledger(data)
     at_cutoff = _summary(tmp_path, alpha=floor)
     assert at_cutoff["n_raw_below_alpha"] == 0
 
@@ -149,6 +152,84 @@ def test_unanimity_is_never_reported_from_the_bound_alone(tmp_path):
     passed = _summary(tmp_path, draws=12, unanimous=True)
     assert passed["partial_observability_positive"]["survives_family_bonferroni"]
     assert "found unanimity" in passed["verdict"]
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "duplicate",
+        "missing",
+        "swapped",
+        "negative",
+        "missing_level",
+        "only_one_seed",
+        "repeated_declaration",
+    ],
+)
+def test_sign_bound_requires_each_declared_draw_at_each_noise_level(tmp_path, damage):
+    _summary(tmp_path)
+    path = tmp_path / "output/runs/partial_observability_analysis.json"
+    seeds, levels = list(range(10)), [0.0, 0.2, 0.3]
+    rows = [
+        dict(generator_seed=i, eps=level, aif_advantage_over_hard_nats=level)
+        for i in seeds
+        for level in levels
+    ]
+    summaries = [
+        dict(
+            eps=level,
+            n_generator_draws=len(seeds),
+            fraction_draws_positive=float(level > 0),
+        )
+        for level in levels
+    ]
+    data = dict(
+        cross_realization_generator_seeds=seeds,
+        cross_realization_eps_levels=levels,
+        cross_realization_n_draws=len(seeds),
+        cross_realization_draw_rows=rows,
+        cross_realization_rows=summaries,
+        cross_realization_sign_stable_under_noise=True,
+        cross_realization_min_fraction_positive_under_noise=1.0,
+    )
+    if damage == "duplicate":
+        rows[-1] = rows[1]
+    elif damage == "missing":
+        rows.pop()
+    elif damage == "swapped":
+        rows[-1]["generator_seed"] = 555
+    elif damage == "negative":
+        rows[-1]["aif_advantage_over_hard_nats"] = -0.01
+    elif damage == "missing_level":
+        data["cross_realization_draw_rows"] = [r for r in rows if r["eps"] != 0.2]
+        del summaries[1]
+    elif damage == "repeated_declaration":
+        seeds[-1] = seeds[0]
+    else:
+        data = dict(
+            cross_realization_n_draws=10,
+            cross_realization_sign_stable_under_noise=True,
+            cross_realization_draw_rows=[rows[1]] * 10,
+        )
+    path.write_text(json.dumps(data))
+    with pytest.raises(MultiplicityLedgerError, match="draw"):
+        build_multiplicity_ledger(tmp_path)
+
+
+def test_an_unverified_count_and_flag_cannot_pass_sign_check(tmp_path):
+    _summary(tmp_path)
+    path = tmp_path / "output/runs/partial_observability_analysis.json"
+    path.write_text(
+        json.dumps(
+            dict(
+                cross_realization_n_draws=10,
+                cross_realization_sign_stable_under_noise=True,
+            )
+        )
+    )
+    result = build_multiplicity_ledger(tmp_path)["partial_observability_positive"]
+    assert not result["survives_family_bonferroni"]
+    assert not result["draw_grid_verified"]
 
 
 def test_manuscript_uses_the_named_canonical_comparison(tmp_path):

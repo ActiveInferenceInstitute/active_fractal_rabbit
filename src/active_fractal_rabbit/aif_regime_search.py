@@ -949,12 +949,8 @@ def _regime_summaries(
             # regime "wins" at uncorrected alpha only when even its least-significant
             # realization does — matching the gate's all-realizations-clear logic. Consumed
             # by the multiplicity ledger as this regime's per-comparison uncorrected p.
-            "one_sided_p_max": round(
-                float(max(r.one_sided_p for r in regime_results)), 6
-            ),
-            "one_sided_p_min": round(
-                float(min(r.one_sided_p for r in regime_results)), 6
-            ),
+            "one_sided_p_max": float(max(r.one_sided_p for r in regime_results)),
+            "one_sided_p_min": float(min(r.one_sided_p for r in regime_results)),
             "all_leakage_floor_ok": all(
                 result.leakage_floor_ok for result in regime_results
             ),
@@ -991,7 +987,7 @@ def _realization_summary(result: RegimeRealizationResult) -> dict[str, object]:
         "mean_difference_nats_fair_minus_aif": round(result.mean_difference_nats, 6),
         "clustered_ci_low": round(result.clustered_ci_low, 6),
         "clustered_ci_high": round(result.clustered_ci_high, 6),
-        "one_sided_p": round(result.one_sided_p, 6),
+        "one_sided_p": float(result.one_sided_p),
         "realization_clears": result.aif_beats_strongest_fair,
         "leakage_floor_ok": result.leakage_floor_ok,
     }

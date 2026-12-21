@@ -44,6 +44,12 @@ class TokenProvenanceSpec:
 # artifact to exist and re-derives each token from its declared path.
 STUDY_RESULT_SPECS = (
     TokenProvenanceSpec(
+        "PARTIAL_OBS_INSPECTED_DRAW_COUNTS",
+        "output/runs/partial_observability_analysis.json",
+        ("inspected_draw_counts",),
+        formatter="str",
+    ),
+    TokenProvenanceSpec(
         "GAP_FILL_SOURCE",
         "output/runs/anticipatory_analysis.json",
         ("source_label",),

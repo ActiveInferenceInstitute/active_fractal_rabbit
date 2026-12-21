@@ -1490,6 +1490,7 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
                 "factorial_pymdp_analysis_fixture": factorial_pymdp,
                 "privacy_utility_frontier_repeats": privacy_utility_repeats,
                 "multiplicity_ledger": multiplicity,
+                "partial_observability_analysis": partial_obs,
             }
         )
     )

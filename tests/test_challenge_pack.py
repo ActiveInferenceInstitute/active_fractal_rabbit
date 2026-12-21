@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+from study_fixtures import sign_grid
 
 from active_fractal_rabbit.aif_regime_search import gate_payload as regime_gate_payload
 from active_fractal_rabbit.challenge_pack import (
@@ -329,6 +330,8 @@ def _seed_joint_diagnostics(root: Path) -> None:
     grid_path.write_text(json.dumps(grid))
     gate_path = runs / "sota_program_gate.json"
     gate = json.loads(gate_path.read_text())
+    row = grid["diagnostic_lanes"][lane]
+    gate["lanes"] = {name: dict(row) for name in CANONICAL_LANES}
     gate["run_parameters"].update(
         diagnostic_lanes=[lane],
         diagnostic_artifact_sha256=hashlib.sha256(grid_path.read_bytes()).hexdigest(),
@@ -337,7 +340,6 @@ def _seed_joint_diagnostics(root: Path) -> None:
     search_path = runs / "aif_regime_search.json"
     search = json.loads(search_path.read_text())
     regime_id = next(iter(search["regime_summaries"]))
-    row = grid["diagnostic_lanes"][lane]
     seeds = [20260625]
     diagnostic_csv = runs / "aif_regime_diagnostic_repetitions.csv"
     diagnostic_csv.write_bytes((runs / "aif_regime_search.csv").read_bytes())
@@ -353,9 +355,23 @@ def _seed_joint_diagnostics(root: Path) -> None:
     }
     search.update(
         claim="Deterministic challenge-pack input fixture; no scientific qualification.",
-        run_parameters={"n_boot": 2000},
+        run_parameters={
+            "n_boot": 2000,
+            "regime_ids": [regime_id],
+            "realization_seeds": seeds,
+        },
+        regime_summaries={
+            regime_id: {**search["regime_summaries"][regime_id], **summary}
+        },
         regime_definitions={},
-        realization_summaries=[],
+        realization_summaries=[
+            {
+                "regime_id": regime_id,
+                "realization_seed": seeds[0],
+                "one_sided_p": row["one_sided_p"],
+                "realization_clears": False,
+            }
+        ],
         leaderboard_columns=[],
         blocked_candidate_families=[],
         diagnostic_repetitions={
@@ -395,9 +411,7 @@ def _seed_joint_diagnostics(root: Path) -> None:
     (runs / "partial_observability_analysis.json").write_text(
         json.dumps(
             {
-                "cross_realization_n_draws": 5,
-                "cross_realization_sign_stable_under_noise": True,
-                "cross_realization_min_fraction_positive_under_noise": 1.0,
+                **sign_grid(5, True),
                 "max_noise_advantage_nats": 0.7,
             }
         )

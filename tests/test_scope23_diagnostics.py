@@ -276,6 +276,9 @@ def test_scope23_contract_one_bad_repeat_blocks_conjunction_and_keeps_worst_p():
     assert summary["gate_clears"] is False
     assert summary["one_sided_p_max"] == 0.9
     assert summary["min_advantage_nats"] == -0.1
+    winning.one_sided_p = 1 / 2001
+    summary = _regime_summaries([winning])["repeated"]
+    assert summary["one_sided_p_max"] == summary["one_sided_p_min"] == 1 / 2001
 
 
 def _dump(path, payload):
@@ -471,6 +474,55 @@ def test_scope23_contract_joint_family_includes_losers_without_resurrection_and_
 
 
 @pytest.mark.parametrize(
+    "artifact,container,roster,field",
+    [
+        ("sota_program_gate", "lanes", "lanes", "one_sided_p"),
+        ("aif_regime_search", "regime_summaries", "regime_ids", "one_sided_p_max"),
+    ],
+)
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "missing",
+        "no_row",
+        "duplicate",
+        "extra",
+        "malformed",
+        "boolean",
+        "negative",
+        "nan",
+    ],
+)
+def test_declared_primary_families_cannot_shrink_or_substitute_a_comparison(
+    tmp_path, artifact, container, roster, field, damage
+):
+    runs = tmp_path / "runs"
+    _comparison_inputs(runs)
+    path = runs / f"{artifact}.json"
+    source = json.loads(path.read_text())
+    rows = source[container]
+    declared = source["run_parameters"][roster] = list(rows)
+    row = rows[declared[0]]
+    if damage == "missing":
+        del row[field]
+    elif damage == "no_row":
+        rows.clear()
+    elif damage == "duplicate":
+        declared.append(declared[0])
+    elif damage == "extra":
+        rows["undeclared"] = row
+    elif damage == "malformed":
+        rows[declared[0]] = None
+    else:
+        row[field] = {"boolean": False, "negative": -0.1, "nan": float("nan")}[damage]
+    _dump(path, source)
+    if artifact == "aif_regime_search":
+        _bind_regime(runs)
+    with pytest.raises(MultiplicityLedgerError, match="primary"):
+        enumerate_comparison_family(runs)
+
+
+@pytest.mark.parametrize(
     "damage",
     [
         "missing_grid",
@@ -478,6 +530,9 @@ def test_scope23_contract_joint_family_includes_losers_without_resurrection_and_
         "missing_p",
         "missing_cell",
         "missing_repeat",
+        "missing_repeat_p",
+        "missing_regime_p",
+        "invalid_cell_p",
         "best_p_substitution",
     ],
 )
@@ -492,10 +547,12 @@ def test_scope23_contract_incomplete_diagnostic_family_refuses_instead_of_old_ni
         grid_path.unlink()
     elif damage == "stale_grid":
         grid_path.write_text(grid_path.read_text() + "\n")
-    elif damage in {"missing_p", "missing_cell"}:
+    elif damage in {"missing_p", "missing_cell", "invalid_cell_p"}:
         grid = json.loads(grid_path.read_text())
         if damage == "missing_p":
             del grid["diagnostic_lanes"]["reporting_gap_draw_2026"]["one_sided_p"]
+        elif damage == "invalid_cell_p":
+            grid["diagnostic_lanes"]["reporting_gap_draw_2026"]["one_sided_p"] = True
         else:
             del grid["diagnostic_lanes"]["reporting_gap_draw_2026"]
         _dump(grid_path, grid)
@@ -505,6 +562,10 @@ def test_scope23_contract_incomplete_diagnostic_family_refuses_instead_of_old_ni
         diagnostic = regime["diagnostic_repetitions"]
         if damage == "missing_repeat":
             diagnostic["realization_summaries"].pop()
+        elif damage == "missing_repeat_p":
+            del diagnostic["realization_summaries"][0]["one_sided_p"]
+        elif damage == "missing_regime_p":
+            del diagnostic["regime_summaries"]["repeated"]["one_sided_p_max"]
         else:
             diagnostic["regime_summaries"]["repeated"]["one_sided_p_max"] = 0.001
         _dump(regime_path, regime)
