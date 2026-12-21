@@ -57,6 +57,7 @@ run_arm() {
             # inside this function; return explicitly so a failed link check
             # cannot be masked by the report check (or by a skipped check).
             "${UV[@]}" python scripts/check_docs_links.py || return $?
+            "${UV[@]}" pytest tests/test_docs_links.py --no-cov -q -p no:cacheprovider || return $?
             # bench writes the report it would otherwise check; skip the
             # self-check only for that measurement pass.
             if [[ -z "${GATE_REPORT_BENCH:-}" ]]; then
