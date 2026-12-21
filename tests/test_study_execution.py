@@ -11,6 +11,8 @@ import sys
 import pytest
 import yaml
 
+from study_fixtures import external_result
+
 from active_fractal_rabbit import study
 from active_fractal_rabbit.study_execution import Stage, execute
 
@@ -187,3 +189,73 @@ def test_no_run_marker_cannot_silently_supply_old_observations(tmp_path, monkeyp
     with pytest.raises(ValueError, match="historical observations"):
         study._external_observations_path(None)
     assert marker.read_bytes() == b"historical"
+
+
+def _completed_simulation(tmp_path, name):
+    path = tmp_path / name / "observations.csv"
+    path.parent.mkdir()
+    path.write_bytes(
+        (study.ROOT / "data/fixtures/fractalrabbit_sample.csv").read_bytes()
+    )
+    return external_result(path, run_id=name)
+
+
+@pytest.mark.parametrize(
+    "change", ["missing", "replaced", "symlink", "no_digest", "no_metadata", "fixture"]
+)
+def test_completed_external_draw_cannot_silently_change_lane_or_bytes(tmp_path, change):
+    result = _completed_simulation(tmp_path, "simulation")
+    path = result.observations_path
+    assert study._external_observations_path(result) == path
+    if change == "missing":
+        path.unlink()
+    elif change == "replaced":
+        path.write_bytes(path.read_bytes() + b"\n")
+    elif change == "symlink":
+        path.unlink()
+        path.symlink_to(study.ROOT / "data/fixtures/fractalrabbit_sample.csv")
+    elif change == "no_digest":
+        result.metadata["observation_bundle"].clear()
+    elif change == "no_metadata":
+        result.metadata.clear()
+    else:
+        result.metadata["fractalrabbit_execution"] = "fixture"
+    with pytest.raises(ValueError, match="external observations"):
+        study._external_observations_path(result)
+
+
+@pytest.mark.parametrize(
+    "stage,writer",
+    [
+        ("anticipatory", "run_and_write_anticipatory"),
+        ("forward_gates", "run_and_write_forward_gates"),
+        ("fair_inference", "run_and_write_fair_inference"),
+        ("fair_external_realizations", "write_fair_external_realizations"),
+    ],
+)
+def test_readers_recheck_current_draw_and_repeats_before_scoring(
+    tmp_path, monkeypatch, stage, writer
+):
+    current = _completed_simulation(tmp_path, "current")
+    repeat = _completed_simulation(tmp_path, "repeat")
+    results = iter([current, repeat])
+    calls = []
+    monkeypatch.setattr(study, "run_pipeline", lambda *args: next(results))
+    monkeypatch.setattr(
+        study, writer, lambda *args, **kwargs: calls.append((args, kwargs))
+    )
+    plan = study.Study("both")
+    plan._external_pipeline()
+    name, _ = next(study._repeat_configs(plan.external_config))
+    plan._repeat(name)
+    step = next(s for s in plan.stages if s.name == f"fixture:{stage}")
+    step.action()
+    assert len(calls) == 1
+    if stage.startswith("fair"):
+        assert calls[0][0][-1][name] == repeat.observations_path
+        repeat.observations_path.write_text("a different draw")
+    else:
+        current.observations_path.unlink()
+    with pytest.raises(ValueError, match="external observations"):
+        step.action()
+    assert len(calls) == 1

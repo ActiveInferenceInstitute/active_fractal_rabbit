@@ -67,7 +67,7 @@ from .structure_recovery import run_and_write_structure_recovery
 from .synthetic_task_utility_privacy import (
     run_and_write_synthetic_task_utility_privacy,
 )
-from .fractalrabbit import FractalRabbitRunner
+from .fractalrabbit import FractalRabbitRunner, file_sha256
 from .config import derived_run, load_config
 from .eval_contract import run_contract
 from .manuscript_variables import write_variables
@@ -141,8 +141,20 @@ def _external_unavailable_exit_code(
 
 
 def _external_observations_path(external_result: PipelineResult | None) -> Path:
+    """Only a study without a completed draw may select fixture fallback."""
     if external_result is not None:
-        return external_result.observations_path
+        path = external_result.observations_path
+        metadata = external_result.metadata
+        bundle = metadata.get("observation_bundle")
+        if (
+            metadata.get("fractalrabbit_execution") != "external"
+            or not isinstance(bundle, dict)
+            or path.is_symlink()
+            or not path.is_file()
+            or bundle.get("xy_sha256") != file_sha256(path)
+        ):
+            raise ValueError(f"Missing or mismatched external observations: {path}")
+        return path
     missing = (
         ROOT
         / "output"
@@ -196,14 +208,21 @@ def _repeat_configs(base: ProjectConfig) -> Iterator[tuple[str, ProjectConfig]]:
 
 
 def _run_external_realization_repeats(
-    external_config: ProjectConfig, external_config_path: Path, only: str | None = None
+    external_config: ProjectConfig,
+    external_config_path: Path,
+    only: str | None = None,
+    completed: dict[str, PipelineResult] | None = None,
 ) -> dict[str, Path]:
     """Use the observations returned by each producer, including custom collections."""
-    return {
-        name: run_pipeline(config, external_config_path).observations_path
-        for name, config in _repeat_configs(external_config)
-        if only is None or name == only
-    }
+    paths = {}
+    for name, config in _repeat_configs(external_config):
+        if only is not None and name != only:
+            continue
+        result = run_pipeline(config, external_config_path)
+        paths[name] = _external_observations_path(result)
+        if completed is not None:
+            completed[name] = result
+    return paths
 
 
 class Study:
@@ -229,7 +248,7 @@ class Study:
         self.external_result: PipelineResult | None = None
         self.variance_generation: VarianceGeneration | None = None
         self.fixture_result: PipelineResult
-        self.realizations: dict[str, Path] = {}
+        self.realizations: dict[str, PipelineResult] = {}
         if lane != "external":
             self.fixture_config = self._input(self.fixture, "fixture")
             self._input(self.sweep, "fixture")
@@ -332,16 +351,23 @@ class Study:
             ),
         )
         result = run_pipeline(config, self.external)
+        _external_observations_path(result)
         self.external_result = result
-        self.realizations["current_external_realization"] = result.observations_path
+        self.realizations["current_external_realization"] = result
         return result
 
     def _repeat(self, name: str):
-        paths = _run_external_realization_repeats(
-            self.external_config, self.external, name
+        return _run_external_realization_repeats(
+            self.external_config, self.external, name, self.realizations
         )
-        self.realizations.update(paths)
-        return paths
+
+    def _realization_paths(self) -> dict[str, Path] | Path:
+        if not self.realizations:
+            return _external_observations_path(None)
+        return {
+            name: _external_observations_path(result)
+            for name, result in self.realizations.items()
+        }
 
     def _fixture_pipeline(self):
         self.fixture_result = run_pipeline_from_path(self.fixture)
@@ -545,7 +571,7 @@ class Study:
                 project_root=ROOT,
                 fixture_config=fixture,
                 external_config=self.external,
-                external_observations=self.external_result.observations_path
+                external_observations=_external_observations_path(self.external_result)
                 if self.external_result
                 else None,
             ),
@@ -584,7 +610,7 @@ class Study:
                 lambda writer=writer, output=output: writer(
                     fixture,
                     runs / output,
-                    self.realizations or _external_observations_path(None),
+                    self._realization_paths(),
                 ),
             )
         yield Stage(
