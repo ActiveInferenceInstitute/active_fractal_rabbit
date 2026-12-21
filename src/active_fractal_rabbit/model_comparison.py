@@ -11,6 +11,8 @@ import json
 import math
 from pathlib import Path
 
+from .artifact_checks import _unique_object
+
 MODEL_COMPARISON_SCHEMA = "active-fractal-rabbit-model-comparison-v2"
 
 #: The locked synthetic noisy-emission lane.
@@ -61,17 +63,38 @@ def _bounds(low, high):
     return None, None
 
 
-def _paired_bounds(lane, aif, comparator):
+def _valid_loss(value):
+    return type(value) in (int, float) and math.isfinite(value) and value >= 0
+
+
+def _paired_bounds(lane, aif, comparator, *, exact=False):
     """Match both names and, when retained, both producer point estimates."""
     if (
         not comparator
         or aif["candidate"] != lane.get("aif_candidate")
         or comparator["candidate"] != lane.get("strongest_fair_baseline")
+        or not _valid_loss(lane.get("aif_loss", aif["mean_loss"]))
+        or not _valid_loss(lane.get("strongest_fair_loss", comparator["mean_loss"]))
         or aif["mean_loss"] != lane.get("aif_loss", aif["mean_loss"])
         or comparator["mean_loss"]
         != lane.get("strongest_fair_loss", comparator["mean_loss"])
     ):
         return None, None
+    if "mean_difference_nats_fair_minus_aif" in lane:
+        difference = lane["mean_difference_nats_fair_minus_aif"]
+        # Three independent six-place roundings can move this difference
+        # by up to 1.5e-6. Current producers retain the original estimates.
+        if (
+            type(difference) not in (int, float)
+            or not math.isfinite(difference)
+            or not math.isclose(
+                difference,
+                comparator["mean_loss"] - aif["mean_loss"],
+                rel_tol=1e-12,
+                abs_tol=1e-14 if exact else 1.5e-6 + 1e-14,
+            )
+        ):
+            return None, None
     return _bounds(lane.get("clustered_ci_low"), lane.get("clustered_ci_high"))
 
 
@@ -84,7 +107,9 @@ def build_model_comparison(
     gate_path = root / "output" / "runs" / "sota_program_gate.json"
     if not gate_path.is_file():
         raise ModelComparisonError(f"missing sota_program_gate.json: {gate_path}")
-    gate = json.loads(gate_path.read_text(encoding="utf-8"))
+    gate = json.loads(
+        gate_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object
+    )
     lanes = gate.get("lanes", {})
     if lane not in lanes:
         raise ModelComparisonError(f"lane {lane!r} not in sota_program_gate.json")
@@ -93,6 +118,12 @@ def build_model_comparison(
     if not isinstance(rows, list) or not rows:
         raise ModelComparisonError(f"no candidate_rows for lane {lane!r}")
 
+    if any(
+        not isinstance(r, dict) or not _valid_loss(r.get("mean_loss")) for r in rows
+    ):
+        raise ModelComparisonError(
+            "every ranked candidate needs a finite nonnegative loss"
+        )
     ranked = sorted(
         (
             {
@@ -105,19 +136,21 @@ def build_model_comparison(
                 "top1_accuracy": r.get("top1_accuracy"),
             }
             for r in rows
-            if r.get("mean_loss") is not None
         ),
-        key=lambda x: x["mean_loss"],
+        key=lambda x: (x["mean_loss"], x["candidate"]),
     )
     if len({r["candidate"] for r in ranked}) != len(ranked):
         raise ModelComparisonError("ambiguous candidate names in lane roster")
     for rank, row in enumerate(ranked, start=1):
-        if not math.isfinite(row["mean_loss"]):
-            raise ModelComparisonError("nonfinite candidate loss")
         row["loss_ci_low"], row["loss_ci_high"] = _bounds(
             row["loss_ci_low"], row["loss_ci_high"]
         )
-        row["rank"] = rank
+        previous = ranked[rank - 2] if rank > 1 else None
+        row["rank"] = (
+            previous["rank"]
+            if previous and previous["mean_loss"] == row["mean_loss"]
+            else rank
+        )
 
     belief_rows = [
         r for r in ranked if r["group"] in {"active_inference", "belief_marginalizing"}
@@ -137,6 +170,12 @@ def build_model_comparison(
     best_belief = belief_rows[0] if belief_rows else best_aif
     best_nonbelief = nonbelief_rows[0] if nonbelief_rows else None
     leader = ranked[0]
+    leaders = [r["candidate"] for r in ranked if r["rank"] == 1]
+    first = (
+        f"{leader['candidate']} ranks first"
+        if len(leaders) == 1
+        else f"{', '.join(leaders)} share first place"
+    )
     # The best other belief-based row can rank ahead of the selected AIF.
     next_belief = next(
         (r for r in belief_rows if r["candidate"] != best_aif["candidate"]), None
@@ -180,7 +219,10 @@ def build_model_comparison(
         else None
     )
     paired_ci_low, paired_ci_high = _paired_bounds(
-        lane_payload, best_aif, strongest_non_aif
+        lane_payload,
+        best_aif,
+        strongest_non_aif,
+        exact=gate.get("comparison_precision") == "producer",
     )
     paired_direction = "unavailable"
     aif_beats_strongest_non_aif_ci_separated = None
@@ -206,7 +248,7 @@ def build_model_comparison(
         )
     ranking = (
         f"On this synthetic lane (eps={lane_payload.get('eps')}), "
-        f"{leader['candidate']} ranks first by mean loss. The best active-inference row, "
+        f"{first} by mean loss. The best active-inference row, "
         f"{best_aif['candidate']}, has rank {best_aif['rank']} of {len(ranked)}."
     )
 
@@ -224,12 +266,13 @@ def build_model_comparison(
             else None
         ),
         "leaderboard": ranked,
-        "leader_method": leader["candidate"],
-        "leader_group": leader["group"],
+        "leader_methods": leaders,
+        "leader_method": leader["candidate"] if len(leaders) == 1 else None,
+        "leader_group": leader["group"] if len(leaders) == 1 else None,
         "aif_method": best_aif["candidate"],
         "aif_rank": int(best_aif["rank"]),
         "aif_loss": round(best_aif["mean_loss"], 6),
-        "aif_leads": bool(leader["group"] == "active_inference"),
+        "aif_leads": len(leaders) == 1 and leader["group"] == "active_inference",
         "next_belief_method": next_belief["candidate"] if next_belief else None,
         "aif_vs_next_belief_gap": aif_vs_next_belief_gap,
         "aif_marginal_ci_disjoint_from_next_belief": aif_marginal_ci_disjoint_from_next_belief,

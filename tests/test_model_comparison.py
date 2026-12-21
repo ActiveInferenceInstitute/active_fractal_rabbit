@@ -254,3 +254,51 @@ def test_marginal_description_needs_both_complete_intervals(tmp_path, value):
     result = build_model_comparison(tmp_path)
     assert result["aif_marginal_ci_disjoint_from_next_belief"] is None
     assert "overlap" not in result["verdict"]
+
+
+@pytest.mark.parametrize("loss", [False, True, -0.1, "0.2", float("inf"), float("nan")])
+def test_impossible_losses_never_enter_the_ranking(tmp_path, loss):
+    rows = [dict(row) for row in _ROWS]
+    rows[0]["mean_loss"] = loss
+    _write_gate(tmp_path, rows)
+    with pytest.raises(ModelComparisonError, match="loss"):
+        build_model_comparison(tmp_path)
+
+
+@pytest.mark.parametrize("delta", [-0.6, 0.0050016, False, "0.005", float("nan")])
+def test_incompatible_paired_mean_withholds_interval(tmp_path, delta):
+    _write_gate(
+        tmp_path,
+        _ROWS,
+        mean_difference_nats_fair_minus_aif=delta,
+        clustered_ci_low=-0.7,
+        clustered_ci_high=-0.5,
+    )
+    result = build_model_comparison(tmp_path)
+    assert result["paired_direction"] == "unavailable"
+    assert result["aif_vs_strongest_non_aif_paired_ci_low"] is None
+    assert result["aif_vs_strongest_non_aif_paired_ci_high"] is None
+
+
+def test_independently_rounded_losses_allow_a_consistent_paired_mean(tmp_path):
+    _write_gate(
+        tmp_path,
+        _ROWS,
+        mean_difference_nats_fair_minus_aif=0.004999,
+        clustered_ci_low=0.006,
+        clustered_ci_high=0.01,
+    )
+    # Percentile intervals need not include the point estimate.
+    assert build_model_comparison(tmp_path)["paired_direction"] == "aif"
+
+
+def test_exact_point_ties_have_no_sole_leader(tmp_path):
+    rows = [dict(row) for row in _ROWS]
+    rows[2]["mean_loss"] = rows[0]["mean_loss"]
+    for ordering in (rows, list(reversed(rows))):
+        _write_gate(tmp_path, ordering, mean_difference_nats_fair_minus_aif=0.0)
+        data = build_model_comparison(tmp_path)
+        assert not data["aif_leads"]
+        assert data["aif_rank"] == 1
+        assert data["aif_vs_strongest_non_aif_gap"] == 0
+        assert "share first" in data["verdict"]
