@@ -11,6 +11,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import pytest
+from study_fixtures import fair_inputs
+
 from active_fractal_rabbit.config import load_config
 from active_fractal_rabbit.fair_inference import (
     FAIR_EXTERNAL_REALIZATIONS_SCHEMA,
@@ -148,15 +151,13 @@ def test_external_realization_manifest_blocks_until_all_required_rows_current(
 
 def test_external_realization_manifest_promotes_only_when_all_required_rows_current(
     tmp_path,
+    repo_sandbox,
 ) -> None:
-    cfg = load_config(ROOT / "configs" / "default.yaml")
-    current_rows = {
-        realization_id: cfg.fractalrabbit.fixture_csv
-        for realization_id in REQUIRED_EXTERNAL_REALIZATION_IDS
-    }
+    generation, current_rows = fair_inputs(repo_sandbox)
     manifest = fair_external_realization_manifest(
-        ROOT / "configs" / "default.yaml",
+        repo_sandbox / "configs" / "default.yaml",
         current_external_observations=current_rows,
+        generation=generation,
     )
     assert manifest["completed_count"] == len(REQUIRED_EXTERNAL_REALIZATION_IDS)
     assert manifest["unavailable_count"] == 0
@@ -164,11 +165,29 @@ def test_external_realization_manifest_promotes_only_when_all_required_rows_curr
     assert manifest["all_completed_agree_on_boundary_controls"] is True
     assert manifest["can_promote_beyond_fixture_language"] is True
     assert manifest["status"] == "promotion_ready"
+    assert manifest["all_required_producers_verified"] is True
+    assert manifest["distinct_current_realizations"] == len(current_rows)
+    assert {r["producer"]["generation_id"] for r in manifest["rows"]} == {
+        generation.generation_id
+    }
+    assert [r["producer"]["fractal_dimension"] for r in manifest["rows"]] == [
+        1.33,
+        1.21,
+        1.45,
+        1.7,
+    ]
+    unverified = fair_external_realization_manifest(
+        repo_sandbox / "configs/default.yaml",
+        current_external_observations=current_rows,
+    )
+    assert unverified["all_completed_agree_on_boundary_controls"] is True
+    assert unverified["can_promote_beyond_fixture_language"] is False
 
     current_rows["pinned_external_repeat_2"] = tmp_path / "missing.csv"
     blocked = fair_external_realization_manifest(
-        ROOT / "configs" / "default.yaml",
+        repo_sandbox / "configs" / "default.yaml",
         current_external_observations=current_rows,
+        generation=generation,
     )
     assert blocked["completed_count"] == len(REQUIRED_EXTERNAL_REALIZATION_IDS) - 1
     assert blocked["unavailable_count"] == 1
@@ -177,16 +196,14 @@ def test_external_realization_manifest_promotes_only_when_all_required_rows_curr
 
 def test_writer_embeds_multi_realization_manifest_without_changing_primary(
     tmp_path,
+    repo_sandbox,
 ) -> None:
-    cfg = load_config(ROOT / "configs" / "default.yaml")
-    current_rows = {
-        realization_id: cfg.fractalrabbit.fixture_csv
-        for realization_id in REQUIRED_EXTERNAL_REALIZATION_IDS
-    }
+    generation, current_rows = fair_inputs(repo_sandbox)
     out = run_and_write_fair_inference(
-        ROOT / "configs" / "default.yaml",
-        tmp_path / "fair_inference.json",
+        repo_sandbox / "configs" / "default.yaml",
+        repo_sandbox / "output/runs/fair_inference.json",
         current_rows,
+        generation=generation,
     )
     payload = json.loads(out.read_text(encoding="utf-8"))
     assert payload["primary_source"] == "configured_fixture"
@@ -198,6 +215,49 @@ def test_writer_embeds_multi_realization_manifest_without_changing_primary(
     assert (
         payload["external_realizations"]["can_promote_beyond_fixture_language"] is True
     )
+
+    from active_fractal_rabbit.challenge_pack import _verify_fair_promotion
+
+    record = payload["external_realizations"]
+    _verify_fair_promotion(repo_sandbox, record)
+    current_rows["pinned_external_repeat_2"].unlink()
+    with pytest.raises(ValueError, match="fair.*promotion"):
+        _verify_fair_promotion(repo_sandbox, record)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "same",
+        "crlf",
+        "fixture",
+        "pin",
+        "generation",
+        "name",
+        "dimension",
+        "parameters",
+        "bytes",
+        "swapped",
+        "extra",
+    ],
+)
+def test_external_promotion_requires_current_distinct_receipts(repo_sandbox, change):
+    generation, paths = fair_inputs(repo_sandbox, change=change)
+    if change == "swapped":
+        a, b = tuple(paths)[:2]
+        paths[a], paths[b] = paths[b], paths[a]
+    if change == "extra":
+        paths["extra"] = paths["current_external_realization"]
+    record = fair_external_realization_manifest(
+        repo_sandbox / "configs/default.yaml",
+        current_external_observations=paths,
+        generation=generation,
+    )
+    assert record["completed_count"] == len(REQUIRED_EXTERNAL_REALIZATION_IDS)
+    assert record["all_completed_agree_on_boundary_controls"] is True
+    assert record["all_required_producers_verified"] is False
+    assert record["can_promote_beyond_fixture_language"] is False
+    assert record["status"] == "blocked_external_realizations_unverified"
 
 
 def test_fair_sota_robustness_verdict_and_positive_controls() -> None:
@@ -255,3 +315,25 @@ def test_fair_sota_robustness_non_vacuity_firing_controls() -> None:
     reversed_lever = fair_sota_robustness(seq, smoothing=0.5, precision=0.5)
     assert reversed_lever["precision_improves_calibration"] is False
     assert reversed_lever["mean_ece_precision"] > reversed_lever["mean_ece_gamma1"]
+
+
+def test_unverified_paths_cannot_promote_even_if_all_controls_agree(tmp_path):
+    config = ROOT / "configs/default.yaml"
+    fixture = load_config(config).fractalrabbit.fixture_csv
+    paths = {name: fixture for name in REQUIRED_EXTERNAL_REALIZATION_IDS}
+    result = fair_external_realization_manifest(
+        config, current_external_observations=paths
+    )
+    assert result["all_completed_agree_on_boundary_controls"] is True
+    assert result["completed_count"] == len(paths)
+    assert result["can_promote_beyond_fixture_language"] is False
+    assert result["status"] == "blocked_external_realizations_unverified"
+    assert result["all_required_producers_verified"] is False
+    one = fair_external_realization_manifest(
+        config,
+        current_external_observations=fixture,
+        required_realization_ids=("current_external_realization",),
+    )
+    assert one["can_promote_beyond_fixture_language"] is False
+    embedded = run_and_write_fair_inference(config, tmp_path / "fair.json", paths)
+    assert json.loads(embedded.read_text())["external_realizations"] == result

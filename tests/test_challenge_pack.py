@@ -613,3 +613,26 @@ def test_scope23_contract_pack_rejects_incomplete_or_mismatched_companions(
     with pytest.raises(ValueError):
         build_open_challenge_pack(tmp_path)
     assert not (tmp_path / "output/runs/open_challenge_pack.json").exists()
+
+
+@pytest.mark.parametrize(
+    "status,flag",
+    [
+        ("promotion_ready", True),
+        ("promotion_ready", False),
+        ("blocked_external_realizations_incomplete", True),
+    ],
+)
+def test_unbound_fair_promotion_must_not_reach_pack(tmp_path, status, flag):
+    _seed_pack_project(tmp_path)
+    source = tmp_path / "output/runs/fair_inference_external_realizations.json"
+    data = json.loads(source.read_text())
+    data.update(
+        status=status,
+        can_promote_beyond_fixture_language=flag,
+        all_required_completed=True,
+        completed_count=4,
+    )
+    source.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="fair.*promotion"):
+        build_open_challenge_pack(tmp_path)

@@ -22,6 +22,13 @@ from .aif_sweep import score_pomdp_on_locked_split
 from .pomdp import soft_emission_posterior
 from .sota_benchmark import _bootstrap_loss_ci, lock_traveller_split
 from .types import ObservationSequence
+from .external_realizations import (
+    ExternalGeneration,
+    required_external_realization_ids,
+    verified_source,
+    fixture_digests,
+)
+from .fractalrabbit import file_sha256, waypoint_sha256
 
 FAIR_INFERENCE_SCHEMA = "active-fractal-rabbit-fair-inference-v1"
 FAIR_EXTERNAL_REALIZATIONS_SCHEMA = (
@@ -496,23 +503,10 @@ def fair_realization_summary(
             min((key for key in losses if key != "oracle"), key=lambda key: losses[key])
         ),
         "boundary": (
-            "single external simulator realization; synthetic-only fair ladder, "
-            "not oracle-beating, not state-of-the-art, and not empirical transfer"
+            "Single synthetic input scored on the fair ladder. This score is not oracle-beating "
+            "and cannot establish simulator provenance or empirical transfer."
         ),
     }
-
-
-def required_external_realization_ids(
-    external_realization_fractal_dimensions: Sequence[float] | None = None,
-) -> tuple[str, ...]:
-    dimensions = (
-        tuple(external_realization_fractal_dimensions)
-        if external_realization_fractal_dimensions is not None
-        else (1.21, 1.45, 1.7)
-    )
-    return ("current_external_realization",) + tuple(
-        f"pinned_external_repeat_{idx}" for idx, _ in enumerate(dimensions, start=1)
-    )
 
 
 def fair_external_realization_manifest(
@@ -520,21 +514,43 @@ def fair_external_realization_manifest(
     *,
     current_external_observations: ExternalObservationPaths = None,
     required_realization_ids: tuple[str, ...] | None = None,
+    generation: ExternalGeneration | None = None,
 ) -> dict[str, object]:
     from .config import load_config
     from .observation_sources import load_observation_sequence
 
     config = load_config(config_path)
+    declared = required_external_realization_ids(
+        config.robustness.external_realization_fractal_dimensions
+    )
     if required_realization_ids is None:
-        required_realization_ids = required_external_realization_ids(
-            config.robustness.external_realization_fractal_dimensions
-        )
+        required_realization_ids = declared
+    if not required_realization_ids or len(set(required_realization_ids)) != len(
+        required_realization_ids
+    ):
+        raise ValueError("expected a nonempty roster of unique realization IDs")
     observation_paths = _external_observation_path_map(
         current_external_observations,
         required_realization_ids=required_realization_ids,
     )
     rows: list[dict[str, object]] = []
-    for idx, realization_id in enumerate(required_realization_ids):
+    expected = generation.expected() if generation else {}
+    complete_roster = bool(
+        len(declared) >= 2
+        and required_realization_ids == declared == tuple(expected)
+        and set(observation_paths) == set(declared)
+        and config.fractalrabbit.execution == "fixture"
+        and expected[declared[0]].robustness.external_realization_fractal_dimensions
+        == config.robustness.external_realization_fractal_dimensions
+        and all(
+            run.fractalrabbit.upstream_commit == config.fractalrabbit.upstream_commit
+            and run.fractalrabbit.upstream_repo == config.fractalrabbit.upstream_repo
+            for run in expected.values()
+        )
+    )
+    fixture_ids = fixture_digests(config) if complete_roster else set()
+    distinct_reports = set()
+    for realization_id in required_realization_ids:
         path = observation_paths.get(realization_id)
         if path is None or not path.is_file():
             rows.append(
@@ -550,6 +566,7 @@ def fair_external_realization_manifest(
             )
             continue
         try:
+            input_sha = file_sha256(path)
             sequence = load_observation_sequence(
                 config,
                 path,
@@ -561,6 +578,33 @@ def fair_external_realization_manifest(
                 smoothing=config.inference.smoothing,
             )
             row["realization_id"] = realization_id
+            parsed_sha = waypoint_sha256(sequence.observations)
+            row["observations_sha256"] = parsed_sha
+            if complete_roster:
+                try:
+                    proof = verified_source(
+                        generation,
+                        expected[realization_id],
+                        path,
+                        parsed_sha,
+                        input_sha,
+                    )
+                except (
+                    ValueError,
+                    KeyError,
+                    OSError,
+                    TypeError,
+                    AttributeError,
+                ) as exc:
+                    row["producer_error"] = str(exc)
+                else:
+                    row["producer"] = proof
+                    if parsed_sha in fixture_ids or parsed_sha in distinct_reports:
+                        row["producer_error"] = (
+                            "fixture or repeated parsed observations"
+                        )
+                    else:
+                        distinct_reports.add(parsed_sha)
             rows.append(row)
         except Exception as exc:
             rows.append(
@@ -580,12 +624,15 @@ def fair_external_realization_manifest(
         and row.get("handicap_is_real") is True
         for row in completed
     )
-    can_promote = bool(all_required_completed and all_completed_agree)
+    verified = complete_roster and len(distinct_reports) == len(declared)
+    can_promote = bool(verified and all_required_completed and all_completed_agree)
     status = (
         "promotion_ready"
         if can_promote
         else "blocked_external_realizations_incomplete"
         if not all_required_completed
+        else "blocked_external_realizations_unverified"
+        if not verified
         else "blocked_external_realizations_disagree"
     )
     return {
@@ -598,13 +645,20 @@ def fair_external_realization_manifest(
         ),
         "failed_count": sum(1 for row in rows if row.get("status") == "failed"),
         "all_required_completed": all_required_completed,
+        "all_required_producers_verified": verified,
+        "distinct_current_realizations": len(distinct_reports),
+        "generation_id": generation.generation_id if generation else None,
+        "external_config": str(generation.config_path.resolve())
+        if generation
+        else None,
+        "fixture_config": str(Path(config_path).resolve()),
         "all_completed_agree_on_boundary_controls": all_completed_agree,
         "can_promote_beyond_fixture_language": can_promote,
         "rows": rows,
         "boundary": (
-            "Multiple current external simulator realizations are required before fixture-positive "
-            "fair-ladder language can be promoted. Completed rows are still synthetic simulator "
-            "evidence, not empirical transfer."
+            "A completed row records scoring only. Promotion requires distinct, current "
+            "simulator outputs with verified producers and consistent controls. Distinct "
+            "reports do not establish independence or empirical transfer."
         ),
     }
 
@@ -613,10 +667,13 @@ def write_fair_external_realizations(
     config_path: str | Path,
     out_path: str | Path,
     current_external_observations: ExternalObservationPaths = None,
+    *,
+    generation: ExternalGeneration | None = None,
 ) -> Path:
     payload = fair_external_realization_manifest(
         config_path,
         current_external_observations=current_external_observations,
+        generation=generation,
     )
     output = Path(out_path)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -652,6 +709,8 @@ def run_and_write_fair_inference(
     config_path: str | Path,
     out_path: str | Path,
     observations_path: ExternalObservationPaths = None,
+    *,
+    generation: ExternalGeneration | None = None,
 ) -> Path:
     """Run the fair-inference ladder + smoothing sweep + SOTA robustness and write the artifact.
 
@@ -707,6 +766,7 @@ def run_and_write_fair_inference(
     payload["external_realizations"] = fair_external_realization_manifest(
         config_path,
         current_external_observations=observations_path,
+        generation=generation,
     )
     output = Path(out_path)
     output.parent.mkdir(parents=True, exist_ok=True)

@@ -201,6 +201,9 @@ class ProjectConfig:
     figures: FigureConfig
     robustness: RobustnessConfig
     closed_loop: ClosedLoopConfig
+    # Set only by a study invocation. The pipeline binds this to its hashed
+    # configuration snapshot before a downstream comparison reads any files.
+    study_generation_id: str | None = None
 
 
 @dataclass(frozen=True)

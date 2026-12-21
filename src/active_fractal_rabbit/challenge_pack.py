@@ -116,6 +116,44 @@ FOUNDATION_BASELINE_REFRESH: tuple[dict[str, str], ...] = (
 )
 
 
+def _verify_fair_promotion(root: Path, record: dict) -> None:
+    """Replay any positive decision against the same study and current producers."""
+    if (
+        record.get("status") != "promotion_ready"
+        and record.get("can_promote_beyond_fixture_language") is False
+    ):
+        return
+    from .external_realizations import ExternalGeneration
+    from .fair_inference import fair_external_realization_manifest
+
+    try:
+        if record.get("can_promote_beyond_fixture_language") is not True:
+            raise ValueError("inconsistent promotion decision")
+        fixture, external = (
+            Path(record[key]).resolve() for key in ("fixture_config", "external_config")
+        )
+        if not all(p.is_relative_to(root) for p in (fixture, external)):
+            raise ValueError("source config outside project")
+        embedded = _read_required_json(root / "output/runs/fair_inference.json")
+        if embedded["external_realizations"] != record:
+            raise ValueError("fair manifests differ")
+        generation = ExternalGeneration(external, record["generation_id"])
+        paths = {
+            name: cfg.output_dir / "observations.csv"
+            for name, cfg in generation.expected().items()
+        }
+        replay = fair_external_realization_manifest(
+            fixture, current_external_observations=paths, generation=generation
+        )
+        if (
+            replay["can_promote_beyond_fixture_language"] is not True
+            or replay != record
+        ):
+            raise ValueError("promotion does not reproduce")
+    except (ValueError, TypeError, KeyError, OSError) as exc:
+        raise ValueError(f"unverified fair realization promotion: {exc}") from exc
+
+
 def build_open_challenge_pack(
     project_root: str | Path, out_path: str | Path | None = None
 ) -> Path:
@@ -148,6 +186,7 @@ def build_open_challenge_pack(
     fair_external = _read_required_json(
         runs / "fair_inference_external_realizations.json"
     )
+    _verify_fair_promotion(root, fair_external)
     provenance = _read_required_json(
         root / "output" / "data" / "manuscript_variable_provenance.json"
     )
@@ -273,6 +312,12 @@ def build_open_challenge_pack(
             "schema": fair_external.get("schema", "unavailable"),
             "status": fair_external.get("status", "unavailable"),
             "completed_count": fair_external.get("completed_count", 0),
+            "distinct_current_realizations": fair_external.get(
+                "distinct_current_realizations", 0
+            ),
+            "all_required_producers_verified": fair_external.get(
+                "all_required_producers_verified", False
+            ),
             "all_required_completed": fair_external.get(
                 "all_required_completed", False
             ),
