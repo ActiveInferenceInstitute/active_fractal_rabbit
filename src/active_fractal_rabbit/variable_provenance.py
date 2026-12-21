@@ -43,6 +43,12 @@ class TokenProvenanceSpec:
 # A missing preview input stays explicit. The release verifier requires the
 # artifact to exist and re-derives each token from its declared path.
 STUDY_RESULT_SPECS = (
+    TokenProvenanceSpec(
+        "GAP_FILL_SOURCE",
+        "output/runs/anticipatory_analysis.json",
+        ("source_label",),
+        formatter="str",
+    ),
     *(
         TokenProvenanceSpec(
             f"{prefix}_{name}",

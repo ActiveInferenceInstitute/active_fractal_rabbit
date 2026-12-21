@@ -17,8 +17,9 @@ Two honesty boundaries are load-bearing here:
 - Speed comes from inter-report displacement. Both filters retain the same
   observation channels. The speed-conditioned filter additionally uses
   destination speed to select the transition matrix.
-- Every number is a synthetic-data software measurement on the pinned simulator,
-  never empirical mobility validation.
+- The writer fits on the full synthetic sequence before masking locations.
+  Scores describe reconstruction on that input, including the checked fixture
+  when no simulator draw was requested.
 """
 
 from __future__ import annotations
@@ -438,8 +439,8 @@ def anticipatory_payload(
             str(k): v for k, v in result.skill_by_speed_cat.items()
         },
         "caveat": (
-            "Gap-filling recovery measured on the pinned synthetic simulator. Speed is "
-            "derived from inter-report displacement and enters both filters as an observation. "
+            "Both filters fit the full sequence before locations are masked for scoring. "
+            "Speed is derived from inter-report displacement and enters both filters as an observation. "
             "Only the speed-conditioned transition uses it for propagation. All numbers are "
             "synthetic-data software measurements, not empirical mobility validation."
         ),
