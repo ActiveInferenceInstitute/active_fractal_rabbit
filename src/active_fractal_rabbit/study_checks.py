@@ -51,9 +51,17 @@ def _ledger(data: dict) -> None:
             "unknown comparison family",
         )
         _require(
-            row["comparison_id"].startswith(row["family"] + "::"),
+            re.fullmatch(
+                re.escape(row["family"]) + r"::[A-Za-z0-9_.-]+", row["comparison_id"]
+            ),
             "comparison_id and family disagree",
         )
+        if row.get("n_holdout_travellers") is not None:
+            _require(
+                type(row["n_holdout_travellers"]) is int
+                and row["n_holdout_travellers"] > 0,
+                "invalid n_holdout_travellers",
+            )
         clear = _flag(row, "individually_clears")
         _expect(row, uncorrected_significant=clear)
         _number(row["mean_advantage_nats"], "mean_advantage_nats")
@@ -417,15 +425,26 @@ def _factorial(data: dict) -> None:
     )
     single = data["single_factor_observation_modalities"]
     _require(isinstance(single, list) and single, "missing single-factor modalities")
+    _require(
+        set(single) <= set(FACTORIAL_OBSERVATIONS) and len(set(single)) == len(single),
+        "unknown or duplicate single-factor modality",
+    )
     for row in models:
         name = row["model"]
         implemented = _flag(row, "implemented")
         if name in ("reference_filter", "single_factor_pymdp"):
             _expect(row, prediction_target=_report_target(tuple(single)))
+            if (
+                name == "reference_filter"
+                or row["mean_predictive_loss"] is not None
+                or row["n_scored_steps"] is not None
+            ):
+                _expect(row, implemented=True)
             if row["mean_predictive_loss"] is not None:
                 _number(row["mean_predictive_loss"], name, 0)
             if row["n_scored_steps"] is not None:
-                _number(row["n_scored_steps"], "n_scored_steps", 1)
+                steps = _number(row["n_scored_steps"], "n_scored_steps", 1)
+                _require(steps.is_integer(), "nonintegral n_scored_steps")
         elif name in ("switching_hmm", "particle_state_space", "persistence"):
             _expect(
                 row,
