@@ -313,7 +313,6 @@ def _fair_inference(
         summary.get("ladder", {}) if isinstance(summary.get("ladder"), dict) else {}
     )
     losses = ladder.get("losses", {}) if isinstance(ladder.get("losses"), dict) else {}
-    ci = ladder.get("ci", {}) if isinstance(ladder.get("ci"), dict) else {}
     sweep = (
         summary.get("noise_sweep", {})
         if isinstance(summary.get("noise_sweep"), dict)
@@ -336,12 +335,6 @@ def _fair_inference(
     if present:
         ypos = np.arange(len(present))[::-1]
         vals = np.array([float(losses[k]) for k, _, _ in present])
-        lo = np.array(
-            [float(ci.get(k, [losses[k], losses[k]])[0]) for k, _, _ in present]
-        )
-        hi = np.array(
-            [float(ci.get(k, [losses[k], losses[k]])[1]) for k, _, _ in present]
-        )
         axes[0].barh(
             ypos,
             vals,
@@ -349,19 +342,10 @@ def _fair_inference(
             edgecolor="#333333",
             linewidth=0.6,
         )
-        axes[0].errorbar(
-            vals,
-            ypos,
-            xerr=[vals - lo, hi - vals],
-            fmt="none",
-            ecolor="#333333",
-            elinewidth=1.0,
-            capsize=3,
-        )
         axes[0].set_yticks(ypos)
         axes[0].set_yticklabels([lab for _, lab, _ in present], fontsize=TICK_FONT_SIZE)
-        # Position every delta beyond the upper confidence limit.
-        axes[0].set_xlim(0, max(hi.max() * 1.32, 1.0))
+        # Step resampling ignores dependence within each held-out traveller.
+        axes[0].set_xlim(0, max(vals.max() * 1.32, 1.0))
         axes[0].set_xlabel("Mean loss (nats, lower is better)")
         axes[0].set_title(
             "Loss and difference from oracle",
@@ -376,14 +360,12 @@ def _fair_inference(
                 linestyle=":",
                 linewidth=1.1,
             )
-            for yi, value, upper, (key, _, _) in zip(
-                ypos, vals, hi, present, strict=True
-            ):
+            for yi, value, (key, _, _) in zip(ypos, vals, present, strict=True):
                 if key == "oracle":
                     continue
                 axes[0].annotate(
                     f"{value - oracle_loss:+.2f}",
-                    xy=(upper, yi),
+                    xy=(value, yi),
                     xytext=(7, 0),
                     textcoords="offset points",
                     ha="left",
@@ -434,7 +416,7 @@ def _fair_inference(
         axes[1].set_xlabel("Shared smoothing pseudocount")
         axes[1].set_ylabel("Loss gap (nats)")
         axes[1].set_title(
-            "Soft Markov loss − recursive AIF loss",
+            "Soft Markov loss − recursive AIF loss\nAIF also uses a fitted initial prior",
             loc="left",
             fontsize=SMALL_LABEL_FONT_SIZE,
         )

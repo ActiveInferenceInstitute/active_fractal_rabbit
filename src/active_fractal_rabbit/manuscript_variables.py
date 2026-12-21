@@ -301,11 +301,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         if isinstance(fair_ladder.get("decomposition_nats"), dict)
         else {}
     )
-    fair_noise = (
-        fair_inf.get("noise_sweep", {})
-        if isinstance(fair_inf.get("noise_sweep"), dict)
-        else {}
-    )
     fair_sota = (
         fair_inf.get("sota_robustness", {})
         if isinstance(fair_inf.get("sota_robustness"), dict)
@@ -1234,9 +1229,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         "FAIR_SOFT_MARG_GAIN": _fmt_nullable(
             fair_decomp.get("soft_marginalization_gain")
         ),
-        "FAIR_NOISE_ADV_HIGH": _fmt_nullable(
-            (fair_noise.get("advantage_range_nats") or [None, None])[1]
-        ),
         "FAIR_SOTA_AIF_BEST_RATE": str(
             fair_sota.get("aif_class_best_fair_rate", "unavailable")
         ),
@@ -1491,6 +1483,7 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
                 "privacy_utility_frontier_repeats": privacy_utility_repeats,
                 "multiplicity_ledger": multiplicity,
                 "partial_observability_analysis": partial_obs,
+                "fair_inference": fair_inf,
             }
         )
     )

@@ -330,10 +330,11 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
     "fair_inference": VisualExpectation(
         "Show how much latent-cell inference helps under a fair, transition-source-matched comparison.",
         "Matched predictor losses and the soft Markov minus recursive AIF loss gap at each smoothing level.",
-        "Horizontal bars with bootstrap intervals and signed gaps as emission and transition pseudocounts vary together.",
+        "Mean loss bars and signed gaps as emission and transition pseudocounts vary together. The recursive filter also uses a fitted initial prior.",
         (
             "fair_inference.json",
             "soft marginalization",
+            "fitted initial prior",
             "transition pseudocounts",
             "observed cells stay fixed",
         ),
@@ -373,10 +374,10 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
         ("state-of-the-art claim", "real-mobility claim"),
     ),
     "regime_mechanism_synthesis": VisualExpectation(
-        "Show WHERE active inference wins or loses across the regime grid, HOW MUCH (magnitude and CI), and WHY (multiplicity and confound-battery standing), in one place.",
-        "Per-regime AIF-vs-fair magnitude with clustered CI, Holm-survival status, and confound-battery/mobility standing, joined into one mechanism verdict per regime.",
-        "A color-coded dumbbell/error-bar plot over regimes, colored by mechanism verdict, with per-row confound-battery and mobility annotations.",
-        ("regime_mechanism_synthesis.json", "Holm", "confound"),
+        "Compare directional evidence across synthetic regimes with Holm decisions and confound checks.",
+        "Mean loss differences, an envelope of traveller-clustered intervals and single-draw confound and mobility checks.",
+        "Dots show draw means. Lines span the extreme per-draw endpoints. Labels identify the diagnostic draw.",
+        ("regime_mechanism_synthesis.json", "Holm", "confound", "envelope", "draw"),
         ("state-of-the-art claim", "real-mobility claim"),
     ),
     "regime_switch_phase_diagnostic": VisualExpectation(
@@ -423,10 +424,15 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
         ("operational usefulness", "privacy guarantees", "real-world utility"),
     ),
     "model_comparison_under_noise": VisualExpectation(
-        "Show where active inference leads: rank every implemented predictor by fair loss under the noisy regime so the belief-marginalizing advantage is visible against the other methods.",
+        "Rank the implemented predictors and report direction for a matched active inference comparison.",
         "Per-method mean next-cell loss on the locked noisy-emission lane, grouped by how each method treats the noisy observation.",
-        "A ranked horizontal bar chart of per-method loss with CI whiskers, coloured by method group, active inference marked at the top.",
-        ("model_comparison_leaderboard.json", "noisy", "belief-marginalizing"),
+        "Ranked loss bars with marginal whiskers, method groups, the measured AIF rank and the paired result.",
+        (
+            "model_comparison_leaderboard.json",
+            "noisy",
+            "belief-marginalizing",
+            "direction unresolved",
+        ),
         (
             "global state-of-the-art claim",
             "oracle-beating result",

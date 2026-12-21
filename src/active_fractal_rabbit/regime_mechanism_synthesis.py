@@ -1,27 +1,9 @@
-"""Regime mechanism synthesis: WHERE active inference wins or loses, HOW MUCH, and WHY.
+"""Join synthetic regime results with a single-draw diagnostic.
 
-Three analyses already exist in this project but were never joined into one artifact:
-
-- ``aif_regime_search.py`` reports, per synthetic regime, whether the best AIF-family
-  candidate beats the strongest fair baseline, by how much (mean loss difference, nats),
-  and with what clustered-bootstrap CI and one-sided p-value. This answers WHERE and part
-  of HOW MUCH.
-- ``multiplicity_ledger.py`` reports whether that per-regime comparison survives family-wide
-  Holm correction across every comparison this benchmark makes. This answers the rest of
-  HOW MUCH: is the effect real once multiplicity is accounted for.
-- ``confound_controls.py`` implements this project's confound-control battery (dominant-cell,
-  first-order-pooled-Markov, return-boosted-soft, oracle-previous-cell) and a mobility check,
-  but was applied only to the default fixture, never per-regime. This is the sharpest
-  available WHY instrument this project has: does a nominal AIF win survive naive-baseline
-  and pooling-baseline scrutiny, or is it a confound?
-
-This module runs the confound battery and mobility check on each regime's own dataset (the
-same dataset ``aif_regime_search.py`` builds and scores, with the same realization-0
-noise/split seeds ``run_regime_search`` itself derives), cross-references the regime's
-existing magnitude/CI/multiplicity standing, and synthesizes one mechanism_verdict + a
-one-line plain-language mechanism_explanation per regime - a single artifact that answers
-"where does AIF do better or worse, how much, and why" instead of leaving the reader to
-manually cross-reference three separate JSON files.
+Dots average the per-draw fair-minus-AIF loss differences. The outer limits
+span the traveller-clustered intervals, even when those intervals are disjoint.
+A loss pair, model names, confound battery and mobility describe only the
+separately recorded diagnostic draw. Holm decisions come from the joint ledger.
 
 The confound battery runs on the SAME noisy observations the AIF candidate actually sees
 (``dataset.observed``), not the true latent cells (``dataset.sequence.spatial_states``) -
@@ -122,29 +104,27 @@ def _mechanism_verdict(
     if straddles_zero:
         return (
             "null_no_signal",
-            "The traveller-clustered confidence interval touches or straddles zero: no directional "
+            "The interval envelope touches or crosses zero. No consistent directional "
             "AIF advantage or disadvantage is established on this regime.",
         )
     if mean_advantage_nats <= 0.0:
         return (
             "loses_to_fair_baseline",
-            "AIF's best candidate scores WORSE than the strongest implemented fair "
-            "baseline on this regime; the baseline's inductive bias fits this regime's "
-            "structure better than the AIF generative model does.",
+            "The fair-minus-AIF loss is negative and the interval envelope is below zero. "
+            "The strongest fair comparator has lower loss on this synthetic regime.",
         )
     if not clears_battery:
         return (
             "confound_explained",
             "AIF nominally beats the fair-baseline roster, but its winning candidate does "
-            "NOT beat this project's confound battery (dominant-cell / pooled-Markov / "
-            "return-boosted-soft) - the apparent win reduces to a confound, not capability.",
+            "not beat all the confound controls on the diagnostic draw.",
         )
     if not holm_survives:
         return (
             "nominal_win_not_multiplicity_robust",
             "AIF's best candidate beats both the fair-baseline roster and the confound "
             "battery, but the win does not survive Holm correction across the full "
-            "comparison family - a multiplicity artifact, not a robust effect.",
+            "comparison family.",
         )
     return (
         "robust_win",
@@ -267,6 +247,32 @@ def run_regime_mechanism_synthesis(
         )
         ci_low = float(summary.get("min_clustered_ci_low", result.clustered_ci_low))
         ci_high = float(summary.get("max_clustered_ci_high", result.clustered_ci_high))
+        # The selected seed may differ in a custom diagnostic run. Only describe
+        # this as the first draw if its data and both selected models match.
+        seeds = summary.get("realization_seeds", [])
+        first = next(
+            (
+                row
+                for row in regime_search.get("realization_summaries", [])
+                if row["regime_id"] == regime_id
+                and seeds
+                and row["realization_seed"] == seeds[0]
+            ),
+            {},
+        )
+        diagnostic_is_first = bool(first) and all(
+            first.get(key) == value
+            for key, value in {
+                "realization_seed": realization_seed,
+                "noise_seed": resolved_noise_seed,
+                "split_seed": split_seed,
+                "n_travellers": n_travellers,
+                "best_aif_candidate": result.best_aif_name,
+                "strongest_fair_baseline": result.strongest_fair_name,
+                "best_aif_loss": round(result.best_aif_loss, 6),
+                "strongest_fair_loss": round(result.strongest_fair_loss, 6),
+            }.items()
+        )
         comparison_id = f"aif_regime::{regime_id}"
         holm_survives = holm_by_comparison.get(comparison_id, False)
 
@@ -285,6 +291,12 @@ def run_regime_mechanism_synthesis(
                 "regime_id": regime_id,
                 "description": spec.description,
                 "eligible_for_regime_sota": spec.eligible_for_regime_sota,
+                "diagnostic_seed": realization_seed,
+                "diagnostic_is_first_draw": diagnostic_is_first,
+                "n_realizations": summary.get(
+                    "n_realizations", 1 if not summary else None
+                ),
+                "realization_seeds": seeds if summary else [realization_seed],
                 "best_aif_name": result.best_aif_name,
                 "best_aif_loss": result.best_aif_loss,
                 "strongest_fair_name": result.strongest_fair_name,
@@ -324,13 +336,11 @@ def run_regime_mechanism_synthesis(
         "verdict_counts": dict(sorted(verdict_counts.items())),
         "regimes": rows,
         "caveat": (
-            "Synthetic-only mechanism map over named regimes. A 'robust_win' verdict "
-            "would still be regime-local synthetic evidence, never global SOTA, "
-            "empirical, or operational validity - see TODO.md's standing claim locks. "
-            "The confound-battery and mobility diagnostics here use a single realization "
-            "and a smaller bootstrap resample count than aif_regime_search.json's own "
-            "multi-realization gate, so this is a mechanism DIAGNOSTIC layered on top of "
-            "the canonical regime-search gate, not a replacement for it."
+            "Synthetic regime diagnostics. The mean is across draws. The bounds span "
+            "the lowest lower to highest upper limit of the per-draw traveller-clustered "
+            "intervals. This envelope has no pooled confidence level. Model names, losses, "
+            "confound controls and mobility refer only to the diagnostic seed on each row. "
+            "Holm decisions come from the full comparison family."
         ),
     }
     return payload

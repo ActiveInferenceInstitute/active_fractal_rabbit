@@ -3,7 +3,7 @@
 Predictors share a locked traveller split and the true observed cells used for
 transition fitting. The oracle sees the previous cell at prediction time.
 The hard and soft baselines use the mode or the full emission posterior.
-The recursive filter carries a belief between reports. Matched comparisons
+The recursive filter uses a fitted initial prior and carries a belief between reports. Matched comparisons
 apply the same visited-cell prior to both methods. Direction and magnitude
 are measured anew for each run. The smoothing sweep changes both emissions
 and transitions while preserving the observations.
@@ -164,9 +164,9 @@ def fair_inference_ladder(
     return_boost_beats = soft_boost[1][1] < aif[1][0]
     aif_matched_win = aif_boost[1][1] < soft_boost[1][0]
     recursion_sentence = (
-        "recursive temporal belief adds a further measured gain"
+        "the recursive filter with a fitted initial prior has a lower measured loss"
         if recursion_gain > 0
-        else "recursive temporal belief does not add a gain on this regenerated fixture"
+        else "the recursive filter with a fitted initial prior does not add a gain on this fixture"
     )
     soft_sentence = (
         "soft Bayesian marginalization is the dominant inference gain over a hard point estimate"
@@ -190,6 +190,11 @@ def fair_inference_ladder(
         "transition_source": "true_observed_cells_shared_by_all_predictors",
         "losses": {k: v[0] for k, v in rows.items()},
         "ci": {k: list(v[1]) for k, v in rows.items()},
+        "ci_scope": "Descriptive step bootstrap only. Steps from the same traveller are dependent.",
+        "contrast_scope": (
+            "The soft Markov predictor normalizes the likelihood alone. The recursive "
+            "filter also uses a fitted initial prior, so the contrast changes both."
+        ),
         "decomposition_nats": {
             "soft_marginalization_gain": soft_gain,
             "recursive_belief_gain": recursion_gain,

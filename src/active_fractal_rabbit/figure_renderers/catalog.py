@@ -211,6 +211,13 @@ def _captions(
     smoothing = context["smoothing"]
     speed_thresholds = context["speed_thresholds"]
     control_count = context["control_count"]
+    diagnostics = context.get("regime_diagnostics", [])
+    draw_label = (
+        "the first draw"
+        if diagnostics
+        and all(row.get("diagnostic_is_first_draw") for row in diagnostics)
+        else "one diagnostic draw"
+    )
     return {
         "evidence_atlas": (
             "Sources observations.csv, discrete_features.csv, metrics.json, spatial_resolution_frontier.json, "
@@ -486,11 +493,12 @@ def _captions(
             "from the Holm count for the entire comparison family in multiplicity_ledger.json."
         ),
         "fair_inference": (
-            "Source fair_inference.json compares predictors that learn transitions from the same observed cells. "
-            "The bars show mean next-cell loss with bootstrap intervals and signed differences from the oracle. "
-            "The curve subtracts recursive AIF loss from soft Markov loss without a return boost, isolating the "
-            "change from soft marginalization to recursive belief updating. Positive gaps favor recursion. "
-            "The smoothing sweep varies emission and transition pseudocounts together while the observed cells stay fixed."
+            "Source fair_inference.json compares mean next-cell loss and signed differences from the oracle. "
+            "The curve subtracts recursive AIF loss from soft Markov loss without a return boost. "
+            "The soft marginalization step normalizes the likelihood alone. The recursive filter also uses "
+            "a fitted initial prior. Positive gaps favor that filter. The sweep varies emission and transition pseudocounts "
+            "together while the observed cells stay fixed. The bars omit step bootstrap intervals because reports "
+            "from the same traveller are dependent."
         ),
         "fair_power_regime": (
             "Source power_analysis.json compares return-boosted predictors on synthetic streams across traveller counts "
@@ -517,12 +525,11 @@ def _captions(
             "into an auditable map rather than a performance result."
         ),
         "regime_mechanism_synthesis": (
-            "Source regime_mechanism_synthesis.json joins three checks per regime: AIF-versus-strongest-fair magnitude and "
-            "traveller-clustered interval from aif_regime_search.json, Holm survival from multiplicity_ledger.json, and the "
-            "dominant-cell, pooled-Markov, return-boosted-soft, and oracle-previous-cell confound battery. Dot and whisker "
-            "encode magnitude and interval; color encodes the mechanism verdict; the margin labels confound clearance and "
-            "spatial confinement. Each row names its current blocker, keeping directional loss, confounding, and multiplicity "
-            "as separate reasons."
+            "Source regime_mechanism_synthesis.json shows mean strongest-fair minus AIF loss across synthetic draws. "
+            "Each line spans the envelope of the per-draw traveller-clustered intervals, from the smallest lower "
+            "limit to the largest upper limit. It can bridge disjoint intervals and has no pooled confidence level. "
+            f"Model names, losses, confound checks and mobility refer to {draw_label} only. Color summarizes the "
+            "direction, control results and Holm decision from multiplicity_ledger.json."
         ),
         "regime_switch_phase_diagnostic": _phase_caption(context),
         "privacy_utility_frontier": privacy_utility_caption,
@@ -543,7 +550,7 @@ def _captions(
             "synthetic noisy-emission FractalRabbit lane. Whiskers describe marginal loss intervals. The paired "
             "traveller-clustered interval compares the strongest non-AIF loss minus the best AIF loss only when "
             "both names match the measured pair. An interval that includes zero leaves direction unresolved. "
-            "Shading identifies belief-preserving methods. The dashed line marks uniform chance and the dotted "
+            "Shading identifies belief-marginalizing methods. The dashed line marks uniform chance and the dotted "
             "line marks the best non-belief loss."
         ),
         "aif_deepening_candidates": (
@@ -728,7 +735,7 @@ def _caption_contracts(
             "global SOTA, external simulator SOTA, empirical transfer, operational readiness, or real-mobility validation",
         ),
         "fair_inference": (
-            "a matched comparison of soft marginalization and recursion under joint smoothing",
+            "a comparison of soft marginalization with recursive filtering using a fitted initial prior under joint smoothing",
             "a state-of-the-art claim, an oracle-access result, a test of injected observation errors, or real-mobility validity",
         ),
         "partial_observability": (
@@ -748,7 +755,7 @@ def _caption_contracts(
             "a state-of-the-art claim, an operational capability, or a real-mobility claim",
         ),
         "regime_mechanism_synthesis": (
-            "a per-regime join of AIF-vs-fair magnitude and CI, multiplicity-survival status, and confound-battery/mobility standing into one mechanism verdict per regime",
+            "a per-regime mean, an envelope of per-draw intervals, a Holm decision and single-draw confound and mobility checks",
             "a state-of-the-art claim, a global or operational capability, or a real-mobility claim",
         ),
         "regime_switch_phase_diagnostic": (

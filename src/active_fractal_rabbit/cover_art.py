@@ -444,7 +444,7 @@ def _draw_model_regime_map(ax, palette: dict[str, str]) -> None:
             "NOISY / HIDDEN",
             "Preserve uncertainty",
             "Soft · HMM · particle · AIF",
-            "paired tie vs strongest non-AIF",
+            "paired direction unresolved",
             palette["teal"],
         ),
         (

@@ -89,5 +89,8 @@ def _figure_context(
         "pymdp_median_step_ms": run_metrics.get("pymdp_median_step_runtime_ms"),
         "pymdp_mean_vfe": run_metrics.get("pymdp_mean_vfe"),
         "privacy_frontier_summary": summaries.get("privacy_frontier", {}),
+        "regime_diagnostics": summaries.get("regime_mechanism_synthesis", {}).get(
+            "regimes", []
+        ),
         "regime_switch_phase_summary": summaries["regime_switch_phase_diagnostic"],
     }
