@@ -9,6 +9,7 @@ verdict whenever a lane fails, the leakage sanity floor, and the emitted artifac
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -512,6 +513,9 @@ def test_gate_payload_blocked_status_carries_reasons_when_not_cleared() -> None:
     assert payload["gate_clears"] is False
     assert payload["claim_gate_reasons"]  # non-empty honest reasons
     assert "Synthetic-only" in payload["caveat"]
+    lanes["fractalrabbit"] = replace(lanes["fractalrabbit"], one_sided_p=1 / 2001)
+    exact = gate_payload(evaluate_gate(lanes))
+    assert exact["lanes"]["fractalrabbit"]["one_sided_p"] == 1 / 2001
 
 
 def test_diagnostic_robustness_payload_is_claim_bounded() -> None:

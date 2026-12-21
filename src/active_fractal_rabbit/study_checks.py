@@ -101,9 +101,15 @@ def _ledger(data: dict) -> None:
             ),
         )
     p = [_number(r["uncorrected_p"], "uncorrected_p", 0, 1) for r in rows]
+    exact = "probability_precision" in data or any("bootstrap_p" in row for row in rows)
+    if exact:
+        _expect(data, probability_precision="producer")
+        p = [_number(row["bootstrap_p"], "bootstrap_p", 0, 1) for row in rows]
+        for row, raw in zip(rows, p, strict=True):
+            _expect(row, uncorrected_p=round(raw, 6))
     # Older portable ledgers have only the joint decisions. If any separate
     # threshold fields are present, require and check the complete set.
-    eps = 0.5e-6 + 1e-14
+    eps = 0.0 if exact else 0.5e-6 + 1e-14
     separate = (
         bool({"n_primary", "n_diagnostic", "n_raw_below_alpha"} & data.keys())
         or "n_meeting_threshold" in data["holm"]
@@ -136,16 +142,18 @@ def _ledger(data: dict) -> None:
         ("bh", "benjamini_hochberg", "fdr_q", benjamini_hochberg_adjusted_pvalues),
     ):
         cutoff = _number(data[threshold], threshold, 0, 1)
-        # The producer rounds both p and adjusted p to six decimal places.
-        # Both procedures are monotone in every original p, so adjusting the
-        # two endpoints bounds the entire rounding uncertainty of the family.
+        # For summaries without full input precision, monotonicity of both
+        # corrections bounds the family-wide effect of display rounding.
         lower = adjust([max(0.0, x - eps) for x in p])
         upper = adjust([min(1.0, x + eps) for x in p])
         survivors = []
         for row, lo, hi in zip(rows, lower, upper, strict=True):
             key = f"{label}_adjusted_p"
             adj = _number(row[key], key, 0, 1)
-            lo, hi = max(lo, adj - eps), min(hi, adj + eps)
+            if exact:
+                _expect(row, **{key: round(lo, 6)})
+            else:
+                lo, hi = max(lo, adj - eps), min(hi, adj + eps)
             _require(lo <= hi, f"{row['comparison_id']} inconsistent {key}")
             won = _flag(row, f"{label}_survives")
             clear = row["individually_clears"]

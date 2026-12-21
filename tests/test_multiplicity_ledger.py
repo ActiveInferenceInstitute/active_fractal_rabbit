@@ -13,6 +13,7 @@ import math
 from pathlib import Path
 
 import pytest
+from study_fixtures import sign_grid
 
 from active_fractal_rabbit.multiplicity_ledger import (
     REGIME_P_FIELD,
@@ -177,9 +178,7 @@ def _write_artifacts(
     (runs / "partial_observability_analysis.json").write_text(
         json.dumps(
             {
-                "cross_realization_n_draws": n_draws,
-                "cross_realization_sign_stable_under_noise": sign_stable,
-                "cross_realization_min_fraction_positive_under_noise": 1.0,
+                **sign_grid(n_draws, sign_stable),
                 "max_noise_advantage_nats": 0.7745,
             }
         ),

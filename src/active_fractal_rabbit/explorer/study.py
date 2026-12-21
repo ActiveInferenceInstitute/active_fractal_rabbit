@@ -35,6 +35,7 @@ def _comparisons(ledger: dict) -> dict:
         )
         for key in (
             "clustered_ci_high",
+            "bootstrap_p",
             "n_holdout_travellers",
             "raw_below_alpha",
             "holm_meets_threshold",

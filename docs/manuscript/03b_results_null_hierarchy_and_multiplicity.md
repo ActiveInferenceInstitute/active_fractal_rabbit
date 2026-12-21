@@ -64,8 +64,8 @@ Among canonical comparisons, {{MULTIPLICITY_PRIMARY_CLEARS}} pass the individual
 
 ![{{FIG_CAPTION_MULTIPLICITY_LEDGER}}](../../output/figures/multiplicity_ledger.png){#fig:multiplicity-ledger width={{FIGURE_WIDTH}}%}
 
-The separate soft-versus-hard check ([@sec:results-partial-observability]) asks whether the mean hard-minus-soft loss is positive on every independent draw at every nonzero noise level. Across {{PARTIAL_OBS_MULTIPLICITY_DRAWS}} draws the unanimity check returns {{PARTIAL_OBS_CROSS_DRAW_SIGN_STABLE}}.
+The separate soft-versus-hard check ([@sec:results-partial-observability]) asks whether the mean hard-minus-soft loss is positive for every distinct generator seed at every nonzero noise level. Across {{PARTIAL_OBS_MULTIPLICITY_DRAWS}} draws the unanimity check returns {{PARTIAL_OBS_CROSS_DRAW_SIGN_STABLE}}.
 
 The posterior predictive distribution minimizes expected log loss under the fitted model ([@sec:formal-partial-observability]). Strict improvement requires different predictions. Since the generator can differ from the fitted model, the measured direction still needs a replication check.
 
-With independent, equally likely signs, the probability bound for {{PARTIAL_OBS_MULTIPLICITY_DRAWS}} unanimous draws in the specified direction is {{PARTIAL_OBS_SIGN_TEST_BOUND}}. This bound applies only to unanimity. Meeting the Bonferroni reference threshold of {{MULTIPLICITY_BONFERRONI_THRESHOLD}} for a family of this size requires at least {{PARTIAL_OBS_MIN_DRAWS_BONFERRONI}} unanimous draws.
+With independent, equally likely signs, the probability bound for {{PARTIAL_OBS_MULTIPLICITY_DRAWS}} unanimous draws in the specified direction is {{PARTIAL_OBS_SIGN_TEST_BOUND}}. This exploratory bound applies only to unanimity at a fixed draw count. Because the draw count was selected after inspecting sign stability ([@sec:methodology-statistics]), the comparison with the cutoff cannot establish a confirmatory result. Meeting the Bonferroni reference threshold of {{MULTIPLICITY_BONFERRONI_THRESHOLD}} for a family of this size requires at least {{PARTIAL_OBS_MIN_DRAWS_BONFERRONI}} unanimous draws.
