@@ -318,7 +318,8 @@ def _comparison_inputs(runs):
             "aif_beats_strongest_fair": False,
             "n_holdout_travellers": 3,
         }
-        for name, p in zip(ids, (0.001, 0.9))
+        # A marginal raw tail with a negative lower percentile remains a loss.
+        for name, p in zip(ids, (0.03, 0.9))
     }
     sota_csv = runs / "sota_program_robustness_grid.csv"
     sota_csv.parent.mkdir(parents=True, exist_ok=True)
@@ -447,7 +448,9 @@ def _comparison_inputs(runs):
         "leaderboard_columns": [],
         "blocked_candidate_families": [],
         "run_parameters": {
-            "n_boot": 1999,
+            # The two positive draws have zero and one nonpositive resamples.
+            # At B=49, both lower percentiles can be strictly positive.
+            "n_boot": 49,
             "regime_ids": ["canonical_win"],
             "realization_seeds": [2019, 2020],
         },
@@ -935,6 +938,8 @@ def test_exact_producer_controls_require_provenance_and_top_level_gate(tmp_path)
         ("run_parameters", "n_realizations"),
         ("diagnostic_repetitions",),
         ("realization_summaries", 0, "provenance"),
+        ("realization_summaries", 0, "provenance", "split"),
+        ("realization_summaries", 0, "split_seed"),
         ("realization_summaries", 0, "n_holdout_travellers"),
         ("status",),
         ("best_cleared_regime_id",),
@@ -963,3 +968,138 @@ def test_exact_producer_controls_require_provenance_and_top_level_gate(tmp_path)
     ):
         with pytest.raises(ValueError):
             validate_regimes(dict(search, **changes))
+
+
+@pytest.mark.parametrize("diagnostic", [False, True])
+def test_regime_checks_each_tail_against_its_own_two_percentiles(tmp_path, diagnostic):
+    runs = tmp_path / "inputs"
+    _comparison_inputs(runs)
+    assert len(enumerate_comparison_family(runs)) == 5
+    path = runs / "aif_regime_search.json"
+    data = json.loads(path.read_text())
+    source = data["diagnostic_repetitions"] if diagnostic else data
+    row = source["realization_summaries"][0]
+    name = row["regime_id"]
+    # Keep a positive interval and all derived fields. Only the same draw's
+    # tail rules it out. Other draws and summary envelopes cannot do this.
+    row["one_sided_p"] = 0.6
+    source["regime_summaries"][name]["one_sided_p_max"] = 0.6
+    _dump(path, data)
+    _bind_regime(runs)
+    with pytest.raises(MultiplicityLedgerError, match="percentile"):
+        enumerate_comparison_family(runs)
+
+
+@pytest.mark.parametrize("original", ["canonical_win_2020", "reporting_gap_draw_2026"])
+def test_incompatible_original_synthetic_fixture_intervals_are_rejected(
+    tmp_path, original
+):
+    """Retain the two impossible B=1999 records as explicit negative controls."""
+    runs = tmp_path / "inputs"
+    _comparison_inputs(runs)
+    if original == "canonical_win_2020":
+        path = runs / "aif_regime_search.json"
+        data = json.loads(path.read_text())
+        data["run_parameters"]["n_boot"] = 1999
+        row = data["realization_summaries"][1]
+        assert row["regime_id"] == "canonical_win" and row["realization_seed"] == 2020
+        assert row["one_sided_p"] == 0.04
+        assert (row["clustered_ci_low"], row["clustered_ci_high"]) == (0.001, 0.03)
+        _dump(path, data)
+        _bind_regime(runs)
+    else:
+        path = runs / "sota_program_robustness_grid.json"
+        data = json.loads(path.read_text())
+        assert data["run_parameters"]["n_boot"] == 1999
+        rows = data["diagnostic_lanes"]
+        row = rows[original]
+        row["one_sided_p"] = 0.001
+        assert (row["clustered_ci_low"], row["clustered_ci_high"]) == (-0.1, 0.1)
+        csv = path.with_suffix(".csv")
+        csv.write_text(
+            "lane,one_sided_p\n"
+            + "".join(
+                f"{name},{rows[name]['one_sided_p']}\n"
+                for name in data["run_parameters"]["lanes"]
+            )
+        )
+        data["leaderboard_csv_sha256"] = hashlib.sha256(csv.read_bytes()).hexdigest()
+        _dump(path, data)
+        _bind_grid(runs)
+    with pytest.raises(MultiplicityLedgerError, match="percentile"):
+        enumerate_comparison_family(runs)
+
+
+@pytest.fixture(scope="module")
+def locked_diagnostic():
+    return robustness_diagnostic_payload(
+        run_diagnostic_robustness_suite(
+            _inference(),
+            n_travellers=6,
+            n_boot=31,
+            boot_seed=9,
+            lane_ids=("high_motion_draw_2026",),
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "path,value",
+    [
+        ("n_holdout_travellers", 1),
+        ("n_holdout_travellers", 6),
+        ("n_holdout_travellers", 3),
+        ("n_travellers", 7),
+        ("definition.split_seed", 9),
+        ("provenance.n_scored_steps", 0),
+        ("provenance.split.n_travellers", 7),
+        ("provenance.split.n_holdout_travellers", 3),
+        ("provenance.split.holdout_traveller_ids", [1, 1]),
+        ("provenance.split.holdout_traveller_ids", [1, 2]),
+        ("provenance.split.holdout_traveller_ids", [0, True]),
+        ("provenance.split.holdout_fraction", 0.5),
+        ("provenance.split.seed", 9),
+        ("provenance.split.n_train_steps", 0),
+        ("provenance.split.n_train_steps", 3),
+        ("provenance.split.n_holdout_steps", 2),
+        ("provenance.split.lane_metadata.n_travellers", 7),
+        ("provenance.split.lane_metadata.split_seed", 9),
+        ("provenance.split", None),
+    ],
+)
+def test_diagnostic_rejects_contradictory_locked_split(locked_diagnostic, path, value):
+    from copy import deepcopy
+
+    from active_fractal_rabbit.comparison_checks import validate_lanes
+
+    validate_lanes(locked_diagnostic, diagnostic=True)
+    data = deepcopy(locked_diagnostic)
+    row = data["diagnostic_lanes"]["high_motion_draw_2026"]
+    keys = path.split(".")
+    for key in keys[:-1]:
+        row = row[key]
+    assert row[keys[-1]] != value
+    if value is None:
+        del row[keys[-1]]
+    else:
+        row[keys[-1]] = value
+    with pytest.raises((ValueError, KeyError)):
+        validate_lanes(data, diagnostic=True)
+
+
+def test_historical_lane_allows_omitted_sample_but_checks_disclosed_size():
+    from active_fractal_rabbit.comparison_checks import validate_lanes
+
+    row = {"one_sided_p": 0.5}
+    data = {"lanes": {"old": row}}
+    validate_lanes(data)
+    row["n_holdout_travellers"] = 2
+    validate_lanes(data)
+    row["n_travellers"] = 2
+    with pytest.raises(ValueError, match="training partition"):
+        validate_lanes(data)
+    row["n_travellers"] = 3
+    validate_lanes(data)
+    row["n_holdout_travellers"] = 1
+    with pytest.raises(ValueError, match="holdout count"):
+        validate_lanes(data)

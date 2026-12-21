@@ -316,6 +316,12 @@ def test_portable_reader_rejects_display_probability_in_place_of_exact_tail(tmp_
     source["run_parameters"] = {"n_boot": 2000, "lanes": list(source["lanes"])}
     source["lanes"]["negative"]["one_sided_p"] = 1801 / 2001
     path.write_text(json.dumps(source))
+    # The earlier control put a 90% nonpositive fraction alongside a
+    # negative 97.5th percentile. Preserve that contradiction as a rejection.
+    with pytest.raises(MultiplicityLedgerError, match="percentile"):
+        build_multiplicity_ledger(tmp_path)
+    source["lanes"]["negative"]["one_sided_p"] = 1981 / 2001
+    path.write_text(json.dumps(source))
     record = build_multiplicity_ledger(tmp_path)
     _ledger(record)
     negative = next(
@@ -324,4 +330,122 @@ def test_portable_reader_rejects_display_probability_in_place_of_exact_tail(tmp_
     assert negative["bootstrap_p"] != negative["uncorrected_p"]
     negative["bootstrap_p"] = negative["uncorrected_p"]
     with pytest.raises(ValueError, match="resample"):
+        _ledger(record)
+
+
+def _paired_lane(root, nonpositive, low, high, *, loss=1.0, exact=True, n_boot=2000):
+    """Write one declared comparison, keeping interval and leakage tests separate."""
+    runs = root / "output/runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    passed = low > 0
+    safe = loss > 0.5
+    lane = dict(
+        aif_loss=loss,
+        strongest_fair_loss=loss + 0.02,
+        mean_difference_nats_fair_minus_aif=0.02,
+        clustered_ci_low=low,
+        clustered_ci_high=high,
+        one_sided_p=(1 + nonpositive) / (n_boot + 1),
+        n_holdout_travellers=3,
+        n_travellers=12,
+        provenance=dict(n_boot=n_boot, p_resolution_floor=1 / (n_boot + 1)),
+        leakage_floor_ok=safe,
+        aif_beats_strongest_fair=passed,
+    )
+    source = dict(
+        run_parameters=dict(n_boot=n_boot, canonical=False, lanes=["sample"]),
+        lanes={"sample": lane},
+        gate_clears=passed and safe,
+        status="sota_program_cleared"
+        if passed and safe
+        else "sota_program_not_cleared",
+    )
+    if exact:
+        source["comparison_precision"] = "producer"
+    for name, obj in (
+        ("aif_regime_search", {"regime_summaries": {}}),
+        ("sota_program_gate", source),
+        ("partial_observability_analysis", sign_grid(10, True)),
+    ):
+        (runs / f"{name}.json").write_text(json.dumps(obj))
+    return build_multiplicity_ledger(root)
+
+
+@pytest.mark.parametrize(
+    "count,low,high",
+    [
+        (67, 0.001, 0.03),  # both values interpolated for the lower end must be <= 0
+        (51, 0.001, 0.03),
+        (49, -0.001, 0.03),
+        (49, 0.0, 0.03),
+        (0, -0.01, -0.005),
+        (1949, -0.01, -0.005),
+        (1949, -0.01, 0.0),
+        (1951, -0.01, 0.005),
+    ],
+)
+def test_single_interval_rejects_impossible_tail_signs(tmp_path, count, low, high):
+    with pytest.raises(MultiplicityLedgerError, match="percentile"):
+        _paired_lane(tmp_path, count, low, high)
+
+
+@pytest.mark.parametrize(
+    "count,low,high",
+    [
+        (67, -0.001306, 0.03),
+        (50, 0.001, 0.03),
+        (50, -0.001, 0.03),
+        (50, 0.0, 0.03),
+        (51, 0.0, 0.03),
+        (1950, -0.01, 0.005),
+        (1950, -0.01, -0.005),
+        (1950, -0.01, 0.0),
+        (1951, -0.01, 0.0),
+    ],
+)
+def test_paired_percentiles_allow_interpolation_and_outside_mean(
+    tmp_path, count, low, high
+):
+    record = _paired_lane(tmp_path, count, low, high)
+    _ledger(record)
+    assert record["comparisons"][0]["individually_clears"] == (low > 0)
+
+
+def test_integer_percentile_positions_and_historical_zero(tmp_path):
+    # With 41 replicates each percentile selects one order statistic exactly.
+    _ledger(_paired_lane(tmp_path, 1, 0.01, 0.03, n_boot=41))
+    _ledger(_paired_lane(tmp_path, 2, -0.01, 0.03, n_boot=41))
+    _ledger(_paired_lane(tmp_path, 39, -0.01, 0.03, n_boot=41))
+    _ledger(_paired_lane(tmp_path, 40, -0.01, -0.005, n_boot=41))
+    for count, low, high in [(1, 0.0, 0.03), (39, -0.01, 0.0)]:
+        _ledger(_paired_lane(tmp_path, count, low, high, n_boot=41, exact=False))
+        with pytest.raises(MultiplicityLedgerError, match="percentile"):
+            _paired_lane(tmp_path, count, low, high, n_boot=41)
+
+
+def test_reader_checks_matched_endpoints_and_reports_leakage_separately(tmp_path):
+    from active_fractal_rabbit.explorer.study import _comparisons
+
+    data = _paired_lane(tmp_path, 0, 0.01, 0.03, loss=0.25)
+    _ledger(data)
+    row = data["comparisons"][0]
+    assert row["individually_clears"] and row["holm_survives"] and row["bh_survives"]
+    assert row["leakage_floor_ok"] is False and row["lane_gate_clears"] is False
+    assert _comparisons(data)["comparisons"][0]["lane_gate_clears"] is False
+    row["lane_gate_clears"] = True
+    with pytest.raises(ValueError, match="lane_gate"):
+        _ledger(data)
+
+    data = _paired_lane(tmp_path, 67, -0.001306, 0.03)
+    data["comparisons"][0]["clustered_ci_high"] = -0.0001
+    with pytest.raises(ValueError, match="percentile"):
+        _ledger(data)
+
+
+@pytest.mark.parametrize("count", [1, None])
+def test_portable_reader_rejects_invalid_exact_holdout_count(tmp_path, count):
+    record = _paired_lane(tmp_path, 0, 0.01, 0.03)
+    _ledger(record)
+    record["comparisons"][0]["n_holdout_travellers"] = count
+    with pytest.raises(ValueError, match="n_holdout_travellers"):
         _ledger(record)

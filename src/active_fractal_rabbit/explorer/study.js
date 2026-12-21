@@ -84,10 +84,16 @@
     metrics.push([regime ? "Largest one-sided p" : "One-sided p", fmt(row.uncorrected_p, 6)],
       ["Holm p", fmt(row.holm_adjusted_p, 6)], ["BH p", fmt(row.bh_adjusted_p, 6)],
       ["Interval test", row.individually_clears ? "Clears" : "Does not clear"]);
+    if (!regime && typeof row.leakage_floor_ok === "boolean") {
+      metrics.push(["Leakage screen", row.leakage_floor_ok ? "Passes" : "Fails"],
+        ["Lane gate", row.lane_gate_clears ? "Clears" : "Does not clear"]);
+    }
     if (cutoff != null) metrics.push(["Adjusted p threshold", fmt(cutoff, 2)]);
     if (row.n_holdout_travellers) metrics.push(["Held-out travellers", number(row.n_holdout_travellers)]);
     list("inspect", metrics);
-    text("why", !row.individually_clears
+    text("why", row.leakage_floor_ok === false
+      ? "The loss fails the separate leakage screen. This lane cannot qualify the program."
+      : !row.individually_clears
       ? "The interval test fails. A small one-sided p-value alone cannot qualify this comparison."
       : row[key] ? "All requirements for this decision are met." : "The interval clears, but the adjusted p-value exceeds the threshold.");
   }

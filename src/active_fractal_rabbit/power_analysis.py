@@ -198,6 +198,8 @@ def traveller_clustered_bootstrap_stats(
                 means, _ = _clustered_bootstrap_means(
                     diffs, travs, n_boot=n_boot, seed=int(seed), replay=True
                 )
+                # Bind the reported tail to the same final means as both endpoints.
+                nonpositive = int(np.count_nonzero(means <= 0))
             low, high = np.percentile(means, [2.5, 97.5])
             observed = float(diffs.mean())
     except FloatingPointError as exc:

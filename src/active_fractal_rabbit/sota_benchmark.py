@@ -58,11 +58,31 @@ REQUIRED_BASELINE_FAMILIES: dict[str, str] = {
 MIN_WIN_MARGIN_NATS = 0.02
 
 
+DEFAULT_HOLDOUT_FRACTION = 0.4
+DEFAULT_SPLIT_SEED = 20260616
+
+
+def _locked_holdout_size(total: int, fraction: float) -> int:
+    """Keep at least one held-out traveller and one training traveller."""
+    return min(total - 1, max(1, round(fraction * total)))
+
+
+def _locked_holdout_ids(
+    unique: np.ndarray, holdout_fraction: float, seed: int
+) -> set[int]:
+    """Draw from sorted unique traveller IDs, leaving the input untouched."""
+    rng = np.random.default_rng(seed)
+    shuffled = unique.copy()
+    rng.shuffle(shuffled)
+    n_holdout = _locked_holdout_size(unique.size, holdout_fraction)
+    return {int(t) for t in shuffled[:n_holdout]}
+
+
 def lock_traveller_split(
     sequence: ObservationSequence,
     *,
-    holdout_fraction: float = 0.4,
-    seed: int = 20260616,
+    holdout_fraction: float = DEFAULT_HOLDOUT_FRACTION,
+    seed: int = DEFAULT_SPLIT_SEED,
 ) -> dict[str, object]:
     """Partition travellers disjointly into train and holdout (no identity leak).
 
@@ -77,12 +97,7 @@ def lock_traveller_split(
     unique = np.unique(travellers)
     if unique.size < 2:
         raise ValueError("locked split needs at least two distinct travellers")
-    rng = np.random.default_rng(seed)
-    shuffled = unique.copy()
-    rng.shuffle(shuffled)
-    n_holdout = max(1, round(holdout_fraction * unique.size))
-    n_holdout = min(n_holdout, unique.size - 1)  # keep at least one train traveller
-    holdout_ids = {int(t) for t in shuffled[:n_holdout]}
+    holdout_ids = _locked_holdout_ids(unique, holdout_fraction, seed)
     is_holdout = np.array([int(t) in holdout_ids for t in travellers], dtype=bool)
     return {
         "seed": int(seed),

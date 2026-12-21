@@ -56,7 +56,22 @@ Both adjustments use the full family even when the display shows only
 diagnostics. A diagnostic clearance applies to its own test conditions.
 A regime shows the lowest lower bound across realizations. Combining it
 with the highest upper bound could mix two different intervals. Only
-generator lanes display paired endpoints.
+generator lanes display paired endpoints. The interval and adjustment
+counts describe comparisons. A generator lane must also pass its separate
+leakage screen to qualify for the program. The program requires all canonical
+lanes to pass.
+
+The directional tail counts nonpositive bootstrap means. For each lane and
+each individual regime realization, the reader checks whether that count
+permits the signs of both percentiles. Interpolation across zero permits
+either sign. A zero in a rounded historical table has an unknown sign.
+This check never pairs a regime-wide interval extreme with another draw's
+tail.
+
+Each paired comparison needs at least two held-out travellers and a separate
+training partition. For current generator tables the reader replays the seeded
+split, checks the recorded IDs and counts, and checks the step totals against
+the scored sample where available. Older summaries may omit split metadata.
 
 The portable reader checks the reported counts, thresholds and adjustments.
 Current producers keep the exact bootstrap probabilities. For older six-place

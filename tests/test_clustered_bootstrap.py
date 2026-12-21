@@ -112,3 +112,6 @@ def test_interval_interpolation_across_opposite_signs_preserves_win_flags(sign):
     expected = np.percentile(scalar, [2.5, 97.5])
     actual = power.traveller_clustered_bootstrap_ci(diffs, ids, n_boot=21, seed=9)
     np.testing.assert_array_equal(actual, expected)
+    stats = power.traveller_clustered_bootstrap_stats(diffs, ids, n_boot=21, seed=9)
+    assert stats["one_sided_p"] == (1 + np.count_nonzero(scalar <= 0)) / 22
+    np.testing.assert_array_equal([stats["ci_low"], stats["ci_high"]], expected)
