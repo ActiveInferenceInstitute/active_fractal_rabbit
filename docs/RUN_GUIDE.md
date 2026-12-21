@@ -62,20 +62,24 @@ run `uv run --frozen --extra dev ruff format src tests`.
 
 ## Documentation arm
 
-`./run.sh docs` runs two checks:
+`./run.sh docs` works in a clean Git checkout without generated output.
 
-1. `scripts/check_docs_links.py` resolves every relative Markdown link in the
-   checkout. Links into the generated `output/` tree and `docs/_generated/` are
-   skipped because their producers own those files; links that leave the
-   checkout are external. The repository has no mkdocs or markdown-link-check
-   configuration, so this script is the link gate.
-2. `scripts/gate_report.py --check` verifies that
+1. `scripts/check_docs_links.py` reads the current tracked Markdown files.
+   Local file and directory destinations must exist in Git and on disk.
+   This includes the tracked timing report and the guides in
+   `docs/manuscript/`. For build-only files, link the tracked generator and
+   give the output path as code. Numbered manuscript chapters may reference
+   generated PNGs under `../../output/figures/`. The staged check verifies them.
+2. `tests/test_docs_links.py` exercises both checks with temporary Git and
+   render fixtures. It covers missing and untracked files, incomplete stages,
+   linked images, wrapped link labels and paths that resolve only from the
+   source directory.
+3. `scripts/gate_report.py --check` verifies that
    [`_generated/gate-timings.md`](_generated/gate-timings.md) still lists every
    arm with a measured duration.
 
-During `./run.sh bench`, the docs arm runs the link check but skips the
-generated-report check (`GATE_REPORT_BENCH=1`), because that pass is writing
-the report it would otherwise check.
+During `./run.sh bench`, the docs arm skips only the generated-report check
+(`GATE_REPORT_BENCH=1`) because that pass is writing the report.
 
 ## GNN conformance arm
 
@@ -137,6 +141,7 @@ cd "$TEMPLATE_REPO_ROOT"
 uv run python -m infrastructure.orchestration link-projects
 uv run python scripts/pipeline/stage_03_render.py --project working/active_fractal_rabbit --skip-manuscript-hydration
 cd projects/working/active_fractal_rabbit
+uv run python scripts/check_docs_links.py --staged
 uv run python scripts/29_finalize_publication_package.py
 uv run python scripts/29_finalize_publication_package.py --verify-only
 ```
@@ -145,6 +150,19 @@ The explicit hydration command writes `output/data/manuscript_variables.json`
 and the token-resolved `output/manuscript/` tree. The render reads that tree
 with `--skip-manuscript-hydration` because the template's hydration subprocess
 rejects a symlinked project slot.
+
+Run `scripts/check_docs_links.py --staged` from the project root after
+rendering. Both finalizer modes also run this check before handling manifests.
+It requires the hydrated chapters under `output/manuscript/`, the combined
+`output/web/index.html` and the chapter HTML files. It follows local file
+paths from each reader page and checks the role of each local web asset.
+The hydrated chapter, chapter HTML and combined HTML must retain the original
+destinations and order of document links and figures. Each rendered figure
+must link to its own full-size image. Links such as
+`../../docs/methods/generative_model_card.md` reach the same document from the
+source, hydrated and web directories. Keep the project's `docs/` tree alongside
+`output/` when sharing that layout. These checks do not fetch external URLs
+or verify fragment identifiers.
 
 `scripts/04_generate_figures.py` writes `output/figures/figure_registry.json`
 with both the repository's `entries` array and the template's label-keyed

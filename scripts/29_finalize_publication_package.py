@@ -6,6 +6,7 @@ import argparse
 import json
 from pathlib import Path
 
+from active_fractal_rabbit.doc_links import check_staged_links
 from active_fractal_rabbit.render_freshness import (
     verify_render_freshness,
     write_render_freshness,
@@ -37,6 +38,17 @@ def main() -> int:
     args = parser.parse_args()
 
     root = PROJECT_ROOT.resolve()
+    links = check_staged_links(root)
+    if links.problems:
+        # Do not refresh either manifest for a broken reader surface.
+        payload = {
+            "render_manifest": "output/render_manifest.json",
+            "render_report": {"failed_checks": links.problems},
+            "release_manifest": "output/release_manifest.json",
+            "release_report": {"failed_checks": ["staged link check failed"]},
+        }
+        print(json.dumps(payload, indent=2, sort_keys=True))
+        return 1
     render_report = _render_report(root, write=not args.verify_only)
     if args.verify_only:
         release_manifest = root / "output" / "release_manifest.json"

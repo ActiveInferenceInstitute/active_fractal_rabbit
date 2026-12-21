@@ -36,7 +36,7 @@ The claim guard is stricter for national-security-adjacent language. Synthetic p
 
 ## AIF Deepening Must Admit Predictive Candidates {#sec:roadmap-aif-deepening}
 
-The [generative model card](../methods/generative_model_card.md) specifies the factors, observation structure, dependency graph, column normalization and conditional-independence approximation. A conformance validator checks that the implemented tensors match this specification.
+The [generative model card](../../docs/methods/generative_model_card.md) specifies the factors, observation structure, dependency graph, column normalization and conditional-independence approximation. A conformance validator checks that the implemented tensors match this specification.
 
 The fixture location-minimization verdict is `{{EFE_LOCATION_VERDICT}}`. Location alone provides a fraction {{EFE_LOCATION_SHARE}} of the full report's expected information gain. The fraction of shuffles matching or exceeding the observed metadata gain is {{EFE_METADATA_NULL_P}}. Without the location channel, posterior cell entropy fell below threshold at least once for a fraction {{EFE_RESIDUAL_WITHOUT_LOCATION}} of fixture travellers. That diagnostic measures posterior concentration. Evaluating correct cell recovery requires a separate comparison with the true cells. These fixture results cannot establish transfer to real mobility.
 
@@ -52,6 +52,6 @@ The completed online-adaptation ablation and its remaining fair-baseline deficit
 
 ## Real-Trace Claims Require a Separate Empirical Gate {#sec:roadmap-empirical-gate}
 
-The empirical-validation protocol remains separate ([`docs/governance/empirical_validation_protocol.md`](../governance/empirical_validation_protocol.md)). It is the prerequisite for any real waypoint-data claim, requiring consent, provenance, sampling, minimization endpoints, and privacy review defined independently of this scaffold [@patterson2017movement_models; @deng2025mirage; @demontjoye2013unique]. The synthetic numbers here settle nothing about real mobility and are not a step toward an operational system.
+The empirical-validation protocol remains separate ([`docs/governance/empirical_validation_protocol.md`](../../docs/governance/empirical_validation_protocol.md)). It is the prerequisite for any real waypoint-data claim, requiring consent, provenance, sampling, minimization endpoints, and privacy review defined independently of this scaffold [@patterson2017movement_models; @deng2025mirage; @demontjoye2013unique]. The synthetic numbers here settle nothing about real mobility and are not a step toward an operational system.
 
 Throughout, the boundary is unchanged: these are synthetic-data directions on the pinned FractalRabbit generator, oversight-positive and location-minimization-framed, with no operational surveillance, tasking, or evasion surface. Each item is a falsifiable question with a kill-gate, not an intended capability claim.
