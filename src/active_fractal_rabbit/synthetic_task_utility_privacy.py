@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 from typing import Any
 
@@ -26,11 +27,12 @@ def synthetic_task_utility_privacy(project_root: str | Path) -> dict[str, Any]:
     utility_rows = [
         row
         for row in privacy_utility.get("frontier", [])
-        if isinstance(row, dict) and int(row.get("spatial_bins", 0)) > 0
+        if isinstance(row, dict)
+        and type(row.get("spatial_bins")) is int
+        and row["spatial_bins"] > 0
     ]
-    finest = max(
-        (_float(row.get("excess_utility_bits")) for row in utility_rows), default=0.0
-    )
+    finest_grid = max(utility_rows, key=lambda r: r["spatial_bins"], default={})
+    finest = _measurement(finest_grid.get("excess_utility_bits"))
     recovery_by_modality = {
         str(row.get("modalities")): row
         for row in recoverability.get("frontier", [])
@@ -44,32 +46,36 @@ def synthetic_task_utility_privacy(project_root: str | Path) -> dict[str, Any]:
         for row in privacy_frontier.get("frontier", [])
         if isinstance(row, dict)
     }
-    no_location_recovery = _float(
+    no_location_recovery = _measurement(
         recovery_by_modality.get("no_location", {}).get("mean_mass_on_true_cell")
     )
-    full_location_recovery = _float(
+    full_location_recovery = _measurement(
         recovery_by_modality.get("all", {}).get("mean_mass_on_true_cell")
     )
-    linkage_minimization_protects = bool(linkage.get("minimization_protects"))
+    linkage_minimization_protects = linkage.get("minimization_protects")
+    if type(linkage_minimization_protects) is not bool:
+        linkage_minimization_protects = None
 
     rows: list[dict[str, Any]] = []
     for row in utility_rows:
         regime = str(row.get("regime", "unknown"))
-        excess = _float(row.get("excess_utility_bits"))
-        risk = _float(row.get("reid_event_uniqueness"))
-        utility_floor = excess >= UTILITY_FLOOR_BITS
-        risk_ceiling = risk < REID_RISK_CEILING
+        excess = _measurement(row.get("excess_utility_bits"))
+        risk = _measurement(row.get("reid_event_uniqueness"), 0, 1)
+        utility_floor = excess is not None and excess >= UTILITY_FLOOR_BITS
+        risk_ceiling = risk is not None and risk < REID_RISK_CEILING
         rows.append(
             {
                 "regime": regime,
                 "spatial_bins": int(row.get("spatial_bins", 0)),
                 "predictive_utility_bits": excess,
                 "utility_fraction_of_finest": round(excess / finest, 6)
-                if finest > 0.0
-                else 0.0,
+                if excess is not None and finest is not None and finest > 0.0
+                else None,
                 "reid_event_uniqueness": risk,
-                "co_travel_coincidence": _float(row.get("co_travel_coincidence")),
-                "shuffle_floor_sd": _float(row.get("shuffle_floor_sd")),
+                "co_travel_coincidence": _measurement(
+                    row.get("co_travel_coincidence"), 0, 1
+                ),
+                "shuffle_floor_sd": _measurement(row.get("shuffle_floor_sd"), 0),
                 "passes_utility_floor": utility_floor,
                 "passes_reid_ceiling": risk_ceiling,
                 "release_utility_claim_allowed": bool(utility_floor and risk_ceiling),
@@ -100,10 +106,10 @@ def synthetic_task_utility_privacy(project_root: str | Path) -> dict[str, Any]:
         "task_context": {
             "full_location_recovery_mass": full_location_recovery,
             "no_location_recovery_mass": no_location_recovery,
-            "privacy_frontier_all_unicity": _float(
+            "privacy_frontier_all_unicity": _measurement(
                 privacy_by_regime.get("all", {}).get("unicity")
             ),
-            "privacy_frontier_no_location_unicity": _float(
+            "privacy_frontier_no_location_unicity": _measurement(
                 privacy_by_regime.get("no_location", {}).get("unicity")
             ),
             "linkage_minimization_protects": linkage_minimization_protects,
@@ -132,7 +138,8 @@ def run_and_write_synthetic_task_utility_privacy(
     payload = synthetic_task_utility_privacy(root)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n",
+        encoding="utf-8",
     )
     return out
 
@@ -144,8 +151,10 @@ def _read_json(path: Path) -> dict[str, Any]:
     return loaded if isinstance(loaded, dict) else {}
 
 
-def _float(value: object) -> float:
-    try:
-        return round(float(value), 6)
-    except (TypeError, ValueError):
-        return 0.0
+def _measurement(
+    value: object, low: float = -math.inf, high: float = math.inf
+) -> float | None:
+    """Keep the precision supplied by the measuring artifact, including real zero."""
+    if type(value) in (float, int) and math.isfinite(value) and low <= value <= high:
+        return float(value)
+    return None
