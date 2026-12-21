@@ -336,7 +336,8 @@ def _captions(
         ),
         "anticipatory": (
             "Source anticipatory_analysis.json tests whether belief propagation fills sparse gaps better than persistence. "
-            "Both filters observe displacement-derived speed. Only one also conditions its transitions on speed. "
+            "Both filters fit the full synthetic sequence before masking and observe displacement-derived speed. "
+            "Only one also conditions its transitions on speed. "
             "The left panel shows transition mass away from the current cell. The middle scores masked reports "
             "against the last observed cell. On the right the filters see each traveller's initial location only. "
             "All reports count there, with persistence using a base rate first and the true previous cell thereafter. "

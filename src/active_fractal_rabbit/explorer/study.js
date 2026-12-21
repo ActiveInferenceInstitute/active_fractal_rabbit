@@ -156,7 +156,7 @@
     rail("Markov", p.markov_auc_mean, p.markov_auc_ci, "orange");
     rail("Full clean fit", c.vfe_auc_mean, c.vfe_auc_ci, "blue");
     const direction = {reference_above: "Reference higher", markov_above: "Markov higher", overlap: "Ranges overlap"};
-    text("sensitivity", "Online · " + direction[p.marginal_direction]);
+    text("sensitivity", "Reported prefix · " + direction[p.marginal_direction]);
     list("deltas", [
       ["Prefix − Markov", signed(p.vfe_minus_markov_delta_mean, 4)],
       ["Paired seed range", range(p.vfe_minus_markov_delta_ci, signed)],
@@ -253,7 +253,8 @@
     ["Speed-conditioned", signed(blind.scrp_skill_vs_persistence, 4)]]);
   text("edge", "The change from conditioning on speed is " + signed(gap.speed_clamp_edge, 4) +
     " for masked reports and " + signed(blind.speed_clamp_edge, 4) +
-    " with locations hidden. In the second test persistence still receives the previous true cell.");
+    " with locations hidden. The filters fit the full sequence before masking and retain displacement-derived speed. " +
+    "Persistence holds the last reported cell across gaps. In the second test it uses the base rate first, then the previous true cell.");
   list("files", Object.entries(data.sha256));
   showTab();
 })();

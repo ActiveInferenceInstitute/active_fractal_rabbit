@@ -54,6 +54,9 @@ the mean gain, interval and p-value together. A positive gain favors the
 candidate. A small one-sided p-value alone cannot clear the interval rule.
 Both adjustments use the full family even when the display shows only
 diagnostics. A diagnostic clearance applies to its own test conditions.
+A regime shows the lowest lower bound across realizations. Combining it
+with the highest upper bound could mix two different intervals. Only
+generator lanes display paired endpoints.
 
 ### What information did the detector have?
 
@@ -98,10 +101,12 @@ In **Prediction**, check the target, available information and scored rows
 before comparing losses. A next-cell score and joint scores over four or six
 fields answer different questions. Read the policy and free-energy counts
 separately. On rows without a direct free-energy evaluation, the factorial
-analysis records predictive loss as a proxy.
+analysis records predictive loss as a proxy. All six model rows must be
+present, even when a measurement is unavailable.
 
 For gap filling, positive Brier skill means lower error than persistence.
-A negative value means higher error. The two filters both observe speed,
+A negative value means higher error. Both filters fit the full sequence
+before locations are masked during scoring. Both observe speed,
 which is derived from displacement. Only one conditions the transition on
 speed. Gap scores cover masked non-initial reports and persistence holds
 the last reported cell. In the blind test, filters see the first location

@@ -47,7 +47,7 @@
 </section>
 <section id="integrity" hidden>
   <h1>What did the detector know?</h1>
-  <p class="lead">The same damaged reports are scored twice. The first filter learns as reports arrive. The second has access to the full clean fixture, including future reports.</p>
+  <p class="lead">The same damaged reports are scored twice. The first filter updates its counts after scoring each report. The second has access to the full clean fixture, including future reports.</p>
   <div class="controls">
     <label>Disturbance <select id="mode"><option value="teleport">Teleport</option><option value="label_flip">Label flip</option><option value="drift">Cyclic shift</option></select></label>
     <label>Rate <select id="rate"></select></label>
@@ -62,7 +62,7 @@
   <p class="footnote" id="joint-gate"></p>
   <details id="controls"><summary>Inspect the single-seed controls</summary><div id="control-scores"></div></details>
   <details><summary>Inspect paired scores by seed</summary><div id="pairs"></div></details>
-  <p class="footnote">Both online models use the earlier reported cells in stored traveller order. The filter also reads the unchanged time, speed and burst categories. Discretization is fixed. These are synthetic software checks on one fixture.</p>
+  <p class="footnote">The prefix filter and Markov baseline learn counts from earlier reports in stored traveller order. The filter also reads time, speed and burst categories from the clean reports. Speed uses the original coordinates. The grid and bins are fixed before any cells change. These synthetic checks compare different information sets on one fixture.</p>
 </section>
 <section id="privacy" hidden>
   <h1>Does coarsening behave consistently?</h1>

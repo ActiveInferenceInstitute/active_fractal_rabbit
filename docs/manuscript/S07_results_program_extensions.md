@@ -70,7 +70,7 @@ The table deliberately keeps lane disagreements visible rather than merging lane
 
 ## Gap Filling Still Faces the Persistence Oracle {#sec:anticipatory}
 
-Both comparisons in `output/runs/anticipatory_analysis.json` use Brier skill, one minus the ratio of filter loss to persistence loss, so positive skill means lower loss than persistence.
+The models fit the full sequence from the {{GAP_FILL_SOURCE}}, including the cells later masked during scoring. Both comparisons in `output/runs/anticipatory_analysis.json` use Brier skill, one minus the ratio of filter loss to persistence loss, so positive skill means lower loss than persistence.
 
 In **gap filling**, persistence holds the last reported cell across each gap ([@fig:anticipatory]). Over {{GAP_FILL_N_STEPS}} masked reports, Brier losses are {{GAP_FILL_PERSISTENCE_BRIER}} for persistence, {{GAP_FILL_FLAT_BRIER}} for flat transitions and {{GAP_FILL_SCRP_BRIER}} for speed-conditioned transitions. The corresponding filter skills are {{GAP_FILL_FLAT_SKILL}} and {{GAP_FILL_SCRP_SKILL}}. On this draw, conditioning the transition on speed {{GAP_FILL_SPEED_DIRECTION}} skill relative to flat transitions (difference {{GAP_FILL_SPEED_EDGE}}).
 

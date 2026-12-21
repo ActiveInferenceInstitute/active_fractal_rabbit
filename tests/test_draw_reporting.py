@@ -126,3 +126,18 @@ def test_mission_caveat_follows_both_comparators_and_report_support(tmp_path):
         assert ("With resolved dynamics, EFE clears" in text) == resolved
         assert ("With unresolved dynamics, EFE clears" in text) != resolved
         assert "Constant weights" in text
+
+
+def test_gap_source_and_scope_follow_the_draw_used_for_scoring(tmp_path):
+    supplied = tmp_path / "draw.csv"
+    supplied.write_bytes(FIXTURE.read_bytes())
+    for path, source in (
+        (tmp_path / "not_executed.csv", "fixture"),
+        (supplied, "supplied simulation"),
+    ):
+        out = run_and_write_anticipatory(CONFIG, path, tmp_path / "scores.json")
+        data = json.loads(out.read_text())
+        assert data["source_label"] == source
+        assert "pinned synthetic simulator" not in data["caveat"]
+        assert "full sequence" in data["caveat"]
+        assert _tokens(anticipatory_analysis=data)["GAP_FILL_SOURCE"] == source
