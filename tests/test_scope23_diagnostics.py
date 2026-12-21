@@ -329,7 +329,7 @@ def _comparison_inputs(runs):
     _dump(
         runs / "sota_program_robustness_grid.json",
         {
-            "run_parameters": {"lanes": ids, "n_boot": 2000},
+            "run_parameters": {"lanes": ids, "n_boot": 1999},
             "diagnostic_lanes": rows,
             "expected_cell_count": 2,
             "scored_cell_count": 2,
@@ -343,7 +343,11 @@ def _comparison_inputs(runs):
     _dump(
         runs / "sota_program_gate.json",
         {
-            "run_parameters": {"n_boot": 2000, "diagnostic_lanes": ids},
+            "run_parameters": {
+                "n_boot": 1999,
+                "lanes": ["canonical_loser"],
+                "diagnostic_lanes": ids,
+            },
             "lanes": {"canonical_loser": {**rows[ids[0]], "one_sided_p": 0.2}},
         },
     )
@@ -361,7 +365,7 @@ def _comparison_inputs(runs):
         "run_parameters": {
             "regime_ids": ["repeated"],
             "realization_seeds": [2026, 2027],
-            "n_boot": 2000,
+            "n_boot": 1999,
         },
         "regime_summaries": {"repeated": summary},
         "realization_summaries": [
@@ -369,12 +373,20 @@ def _comparison_inputs(runs):
                 "regime_id": "repeated",
                 "realization_seed": 2026,
                 "one_sided_p": 0.001,
+                "mean_difference_nats_fair_minus_aif": 0.06,
+                "clustered_ci_low": 0.01,
+                "clustered_ci_high": 0.11,
+                "leakage_floor_ok": True,
                 "realization_clears": True,
             },
             {
                 "regime_id": "repeated",
                 "realization_seed": 2027,
                 "one_sided_p": 0.6,
+                "mean_difference_nats_fair_minus_aif": -0.1,
+                "clustered_ci_low": -0.2,
+                "clustered_ci_high": 0.01,
+                "leakage_floor_ok": True,
                 "realization_clears": False,
             },
         ],
@@ -395,6 +407,10 @@ def _comparison_inputs(runs):
     ).hexdigest()
     canonical = {
         "one_sided_p_max": 0.04,
+        "min_advantage_nats": 0.02,
+        "n_realizations": 2,
+        "realization_seeds": [2019, 2020],
+        "eligible_for_regime_sota": True,
         "gate_clears": True,
         "mean_advantage_nats": 0.02,
         "min_clustered_ci_low": 0.001,
@@ -415,10 +431,26 @@ def _comparison_inputs(runs):
         "global_sota_boundary": "No scientific or publication qualification.",
         "controls": {},
         "regime_definitions": {},
-        "realization_summaries": [],
+        "realization_summaries": [
+            dict(
+                regime_id="canonical_win",
+                realization_seed=seed,
+                one_sided_p=p,
+                mean_difference_nats_fair_minus_aif=0.02,
+                clustered_ci_low=0.001,
+                clustered_ci_high=0.03,
+                leakage_floor_ok=True,
+                realization_clears=True,
+            )
+            for seed, p in zip([2019, 2020], [0.02, 0.04], strict=True)
+        ],
         "leaderboard_columns": [],
         "blocked_candidate_families": [],
-        "run_parameters": {"n_boot": 2000},
+        "run_parameters": {
+            "n_boot": 1999,
+            "regime_ids": ["canonical_win"],
+            "realization_seeds": [2019, 2020],
+        },
         "diagnostic_repetitions": diagnostic,
         "regime_summaries": {"canonical_win": canonical},
     }
@@ -728,3 +760,206 @@ def test_scope23_contract_companion_damage_refuses_ledger_and_deepening(
     )
     assert online["realization_count"] == 7
     assert payload["predictive_gate_clears"] is False
+
+
+@pytest.mark.parametrize("diagnostic", [False, True])
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "undeclared_grid",
+        "boolean_seed",
+        "missing_low",
+        "invented_floor",
+        "claimed_win",
+        "incorrect_draw",
+        "wrong_mean",
+        "wrong_min",
+        "fake_eligibility",
+        "zero_draws",
+        "zero_tail",
+        "off_grid",
+        "string_gate",
+        "missing_draw_gate",
+        "missing_draw_lower",
+        "nonfinite_upper",
+    ],
+)
+def test_regime_grid_survives_no_rebound_contradiction(tmp_path, diagnostic, damage):
+    runs = tmp_path / "inputs"
+    _comparison_inputs(runs)
+    assert len(enumerate_comparison_family(runs)) == 5
+    path = runs / "aif_regime_search.json"
+    parent = json.loads(path.read_text())
+    data = parent["diagnostic_repetitions"] if diagnostic else parent
+    summary = next(iter(data["regime_summaries"].values()))
+    params = data["run_parameters"]
+    first, last = data["realization_summaries"]
+    if damage == "undeclared_grid":
+        del params["realization_seeds"]
+        data["realization_summaries"].pop()
+    elif damage == "boolean_seed":
+        params["realization_seeds"][0] = first["realization_seed"] = True
+        summary["realization_seeds"][0] = True
+    elif damage == "missing_low":
+        del summary["min_clustered_ci_low"]
+    elif damage == "invented_floor":
+        summary["min_clustered_ci_low"] = 0.003
+    elif damage == "claimed_win":
+        summary.update(gate_clears=True, min_clustered_ci_low=0.001)
+        last.update(clustered_ci_low=-0.01, realization_clears=False)
+    elif damage == "incorrect_draw":
+        first["clustered_ci_low"] = 0.0
+    elif damage == "wrong_mean":
+        summary["mean_advantage_nats"] += 0.002
+    elif damage == "wrong_min":
+        summary["min_advantage_nats"] += 0.002
+    elif damage == "fake_eligibility":
+        summary["eligible_for_regime_sota"] = False
+    elif damage == "zero_draws":
+        params["n_boot"] = 0
+    elif damage == "zero_tail":
+        first["one_sided_p"] = 0.0
+    elif damage == "off_grid":
+        first["one_sided_p"] = 0.0007
+    elif damage == "string_gate":
+        first["realization_clears"] = "false"
+    elif damage == "missing_draw_gate":
+        del first["realization_clears"]
+    elif damage == "missing_draw_lower":
+        del first["clustered_ci_low"]
+    elif damage == "nonfinite_upper":
+        first["clustered_ci_high"] = float("inf")
+    _dump(path, parent)
+    _bind_regime(runs)
+    with pytest.raises(MultiplicityLedgerError):
+        enumerate_comparison_family(runs)
+
+
+@pytest.mark.parametrize("diagnostic", [False, True])
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "missing_low",
+        "missing_gate",
+        "string_gate",
+        "fake_gate",
+        "bad_bounds",
+        "boolean_resamples",
+        "zero_resamples",
+        "zero_probability",
+        "off_grid",
+        "undeclared_roster",
+        "string_count",
+    ],
+)
+def test_declared_lane_stats_require_boolean_decisions_and_resample_grid(
+    tmp_path, diagnostic, damage
+):
+    runs = tmp_path / "inputs"
+    _comparison_inputs(runs)
+    assert len(enumerate_comparison_family(runs)) == 5
+    path = runs / (
+        "sota_program_robustness_grid.json" if diagnostic else "sota_program_gate.json"
+    )
+    obj = json.loads(path.read_text())
+    row = next(iter(obj["diagnostic_lanes" if diagnostic else "lanes"].values()))
+    params = obj["run_parameters"]
+    if damage == "missing_low":
+        del row["clustered_ci_low"]
+    elif damage == "missing_gate":
+        del row["aif_beats_strongest_fair"]
+    elif damage == "string_gate":
+        row["aif_beats_strongest_fair"] = "false"
+    elif damage == "fake_gate":
+        row["aif_beats_strongest_fair"] = True
+    elif damage == "bad_bounds":
+        row["clustered_ci_high"] = -0.2
+    elif damage == "zero_resamples":
+        params["n_boot"] = 0
+    elif damage == "boolean_resamples":
+        params["n_boot"] = True
+    elif damage == "zero_probability":
+        row["one_sided_p"] = 0.0
+    elif damage == "off_grid":
+        row["one_sided_p"] = 0.0011
+    elif damage == "undeclared_roster":
+        del params["lanes"]
+    elif damage == "string_count":
+        row["n_holdout_travellers"] = "3"
+    _dump(path, obj)
+    _bind_grid(runs)
+    with pytest.raises(MultiplicityLedgerError):
+        enumerate_comparison_family(runs)
+
+
+def test_exact_producer_controls_require_provenance_and_top_level_gate(tmp_path):
+    from copy import deepcopy
+    from active_fractal_rabbit.comparison_checks import validate_lanes, validate_regimes
+
+    selected = "high_motion_draw_2026"
+    lanes = robustness_diagnostic_payload(
+        run_diagnostic_robustness_suite(
+            _inference(),
+            n_travellers=6,
+            n_boot=31,
+            boot_seed=9,
+            lane_ids=(selected,),
+        )
+    )
+    validate_lanes(lanes, diagnostic=True)
+    for key in ("n_holdout_travellers", "provenance", "aif_loss", "leakage_floor_ok"):
+        altered = deepcopy(lanes)
+        del altered["diagnostic_lanes"][selected][key]
+        with pytest.raises((KeyError, ValueError)):
+            validate_lanes(altered, diagnostic=True)
+    for key in ("status", "gate_clears"):
+        altered = deepcopy(lanes)
+        del altered[key]
+        with pytest.raises((KeyError, ValueError)):
+            validate_lanes(altered, diagnostic=True)
+
+    search, _ = run_and_write_aif_regime_search(
+        ROOT / "configs/default.yaml",
+        tmp_path,
+        n_travellers=6,
+        n_boot=31,
+        boot_seed=9,
+        spatial_bins=3,
+        regime_ids=("identity_emission_collapse",),
+        realization_seeds=(20260625,),
+        diagnostic_realization_seeds=(2026, 2027),
+    )
+    validate_regimes(search)
+    for keys in [
+        ("run_parameters", "canonical"),
+        ("run_parameters", "n_realizations"),
+        ("diagnostic_repetitions",),
+        ("realization_summaries", 0, "provenance"),
+        ("realization_summaries", 0, "n_holdout_travellers"),
+        ("status",),
+        ("best_cleared_regime_id",),
+        ("gate_clears",),
+        *(
+            ("regime_summaries", "identity_emission_collapse", key)
+            for key in (
+                "max_clustered_ci_high",
+                "all_leakage_floor_ok",
+                "regime_id",
+                "one_sided_p_min",
+            )
+        ),
+    ]:
+        altered = deepcopy(search)
+        target = altered
+        for key in keys[:-1]:
+            target = target[key]
+        del target[keys[-1]]
+        with pytest.raises((KeyError, ValueError)):
+            validate_regimes(altered)
+    for changes in (
+        {"status": "wrong"},
+        {"best_cleared_regime_id": "other"},
+        {"comparison_precision": False},
+    ):
+        with pytest.raises(ValueError):
+            validate_regimes(dict(search, **changes))

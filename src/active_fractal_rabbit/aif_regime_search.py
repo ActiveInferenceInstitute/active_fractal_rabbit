@@ -407,17 +407,9 @@ def run_diagnostic_regime_repetitions(
         fixed_split=True,
     )
     summaries = _regime_summaries(results)
-    for regime_id, summary in summaries.items():
-        rows = [r for r in results if r.regime_id == regime_id]
-        summary.update(
-            one_sided_p_max=max(r.one_sided_p for r in rows),
-            one_sided_p_min=min(r.one_sided_p for r in rows),
-            mean_advantage_nats=float(np.mean([r.mean_difference_nats for r in rows])),
-            min_advantage_nats=min(r.mean_difference_nats for r in rows),
-            min_clustered_ci_low=min(r.clustered_ci_low for r in rows),
-        )
     return {
         "schema": "active-fractal-rabbit-aif-diagnostic-repetitions-v1",
+        "comparison_precision": "producer",
         "status": "diagnostic_repetitions_scored",
         "run_parameters": {
             "regime_ids": list(regime_ids),
@@ -436,9 +428,7 @@ def run_diagnostic_regime_repetitions(
         "all_realizations_scored": len(results)
         == len(regime_ids) * len(realization_seeds),
         "regime_summaries": summaries,
-        "realization_summaries": [
-            {**_realization_summary(r), "one_sided_p": r.one_sided_p} for r in results
-        ],
+        "realization_summaries": [_realization_summary(r) for r in results],
         "leaderboard_columns": list(AIF_REGIME_SEARCH_HEADER),
         "leaderboard_rows": regime_search_rows(results),
         "boundary": (
@@ -522,6 +512,7 @@ def run_regime_search(
     }
     return {
         "schema": AIF_REGIME_SEARCH_SCHEMA,
+        "comparison_precision": "producer",
         "gate_schema": AIF_REGIME_GATE_SCHEMA,
         "status": status,
         "gate_clears": gate_clears,
@@ -933,17 +924,17 @@ def _regime_summaries(
             "strongest_fair_baselines": sorted(
                 {result.strongest_fair_name for result in regime_results}
             ),
-            "mean_advantage_nats": round(
-                float(np.mean([r.mean_difference_nats for r in regime_results])), 6
+            "mean_advantage_nats": float(
+                np.mean([r.mean_difference_nats for r in regime_results])
             ),
-            "min_advantage_nats": round(
-                float(min(r.mean_difference_nats for r in regime_results)), 6
+            "min_advantage_nats": float(
+                min(r.mean_difference_nats for r in regime_results)
             ),
-            "min_clustered_ci_low": round(
-                float(min(r.clustered_ci_low for r in regime_results)), 6
+            "min_clustered_ci_low": float(
+                min(r.clustered_ci_low for r in regime_results)
             ),
-            "max_clustered_ci_high": round(
-                float(max(r.clustered_ci_high for r in regime_results)), 6
+            "max_clustered_ci_high": float(
+                max(r.clustered_ci_high for r in regime_results)
             ),
             # Conservative regime-level one-sided p: the WORST (largest) realization p, so a
             # regime "wins" at uncorrected alpha only when even its least-significant
@@ -981,12 +972,12 @@ def _realization_summary(result: RegimeRealizationResult) -> dict[str, object]:
             "online_transition_adaptation": result.aif_adaptation,
             "selection_scope": "inner_train_transition_plus_inner_validation_score",
         },
-        "best_aif_loss": round(result.best_aif_loss, 6),
+        "best_aif_loss": result.best_aif_loss,
         "strongest_fair_baseline": result.strongest_fair_name,
-        "strongest_fair_loss": round(result.strongest_fair_loss, 6),
-        "mean_difference_nats_fair_minus_aif": round(result.mean_difference_nats, 6),
-        "clustered_ci_low": round(result.clustered_ci_low, 6),
-        "clustered_ci_high": round(result.clustered_ci_high, 6),
+        "strongest_fair_loss": result.strongest_fair_loss,
+        "mean_difference_nats_fair_minus_aif": result.mean_difference_nats,
+        "clustered_ci_low": result.clustered_ci_low,
+        "clustered_ci_high": result.clustered_ci_high,
         "one_sided_p": float(result.one_sided_p),
         "realization_clears": result.aif_beats_strongest_fair,
         "leakage_floor_ok": result.leakage_floor_ok,

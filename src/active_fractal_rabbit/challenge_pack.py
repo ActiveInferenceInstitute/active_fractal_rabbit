@@ -12,6 +12,7 @@ import csv
 import json
 from pathlib import Path
 
+from .artifact_checks import _unique_object
 from .release import sha256_file as _sha256
 from .multiplicity_ledger import (
     MultiplicityLedgerError,
@@ -546,7 +547,9 @@ def _require_file(path: Path) -> None:
 def _read_required_json(path: Path) -> dict[str, object]:
     _require_file(path)
     try:
-        payload = json.loads(path.read_text(encoding="utf-8"))
+        payload = json.loads(
+            path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object
+        )
     except json.JSONDecodeError as exc:
         raise ValueError(
             f"required challenge-pack source is invalid JSON: {path}"

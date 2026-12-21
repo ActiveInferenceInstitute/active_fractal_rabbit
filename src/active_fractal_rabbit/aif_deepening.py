@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from .artifact_checks import _unique_object
 from .multiplicity_ledger import (
     MultiplicityLedgerError,
     diagnostic_family_evidence,
@@ -183,7 +184,9 @@ def _read_json(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
     try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        loaded = json.loads(
+            path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object
+        )
+    except (OSError, ValueError):
         return {}
     return loaded if isinstance(loaded, dict) else {}

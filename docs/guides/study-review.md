@@ -58,6 +58,18 @@ A regime shows the lowest lower bound across realizations. Combining it
 with the highest upper bound could mix two different intervals. Only
 generator lanes display paired endpoints.
 
+The portable reader checks the reported counts, thresholds and adjustments.
+Current producers keep the exact bootstrap probabilities. For older six-place
+tables with a declared resample count, the ledger can recover a probability
+when it identifies a unique count on the bootstrap grid. It applies the
+thresholds and adjustments before rounding the displayed values.
+
+The challenge pack and release checks also have the producer tables.
+They recheck the declared
+lanes and every regime and seed, reconstruct the interval minima and maximum
+tail probabilities, then recompute the whole ledger. A matching set of source
+digests alone cannot establish that the decisions came from those sources.
+
 ### What information did the detector have?
 
 In **Integrity**, choose a disturbance and rate, then expand the scores by

@@ -2,6 +2,7 @@
 
 import hashlib
 from pathlib import Path
+from statistics import stdev
 
 from active_fractal_rabbit.types import PipelineResult
 
@@ -11,7 +12,11 @@ def sign_grid(count: int, unanimous: bool) -> dict:
     if not count:
         return {"cross_realization_n_draws": 0}
     fraction = 1.0 if unanimous else (count - 1) / count
+    values = [0.1 if unanimous or i else -0.1 for i in range(count)]
+    spread = stdev(values) if count > 1 else 0.0
     return {
+        "cross_realization_max_between_draw_sd": spread,
+        "cross_realization_advantage_monotone_mean": True,
         "cross_realization_generator_seeds": list(range(count)),
         "cross_realization_eps_levels": [0.2],
         "cross_realization_n_draws": count,
@@ -26,7 +31,15 @@ def sign_grid(count: int, unanimous: bool) -> dict:
             for i in range(count)
         ],
         "cross_realization_rows": [
-            dict(eps=0.2, n_generator_draws=count, fraction_draws_positive=fraction)
+            dict(
+                eps=0.2,
+                n_generator_draws=count,
+                fraction_draws_positive=fraction,
+                mean_advantage_nats=sum(values) / count,
+                between_draw_sd_nats=spread,
+                between_draw_min_nats=min(values),
+                between_draw_max_nats=max(values),
+            )
         ],
     }
 
