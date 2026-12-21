@@ -77,6 +77,16 @@ paired comparison. The reader reconciles those totals with candidate scores,
 matches each regime row to its declared split and verifies that the diagnostic
 CSV files reproduce their JSON tables. Older summaries may omit split metadata.
 
+A full score table needs one finite, nonnegative loss for each declared
+candidate. The reader checks the named pair against the complete roster and
+the producer's family definitions. Each program lane tests its fixed AIF
+candidate against the lowest-loss eligible baseline. Each regime selects
+the lowest loss within both families. Embedded scores use their stored
+precision. The six-decimal leaderboards allow tied minima and must agree
+with the selected losses, roles and paired interval at that precision.
+Removing a declared table cannot turn a full record into an abbreviated
+historical summary.
+
 The portable reader checks the reported counts, thresholds and adjustments.
 Current producers keep the exact bootstrap probabilities. For older six-place
 tables with a declared resample count, the ledger can recover a probability

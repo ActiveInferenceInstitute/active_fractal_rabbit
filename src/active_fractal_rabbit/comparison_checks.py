@@ -6,6 +6,7 @@ import hashlib
 import math
 
 from .artifact_checks import _expect, _flag, _number, _require
+from .score_checks import check_scores, declares_scores
 
 
 def resample_count(value: int) -> int:
@@ -94,7 +95,11 @@ def _check_holdout(row: dict, data: dict, *, exact: bool, regime: bool) -> None:
     provenance = row.get("provenance", {})
     _require(isinstance(provenance, dict), "invalid provenance")
     # Sparse historical summaries need not declare a split or sample size.
-    if not exact and "n_holdout_travellers" not in row and "split" not in provenance:
+    if (
+        not (exact or declares_scores(data))
+        and "n_holdout_travellers" not in row
+        and "split" not in provenance
+    ):
         return
     count = row["n_holdout_travellers"]
     _require(type(count) is int and count >= 2, "invalid holdout count")
@@ -106,7 +111,7 @@ def _check_holdout(row: dict, data: dict, *, exact: bool, regime: bool) -> None:
     locked = (
         exact
         and ("schema" in data or "n_travellers" in params or "protocol" in provenance)
-    ) or ("leaderboard_rows" in data and "split" in provenance)
+    ) or declares_scores(data)
     if not locked and "split" not in provenance:
         return
     from .sota_benchmark import _locked_holdout_size
@@ -257,18 +262,17 @@ def _check_leaderboard(data: dict, *, regime: bool) -> None:
             row_count=len(samples) * len(CANDIDATE_FAMILIES),
         )
     _expect(data, leaderboard_columns=columns)
-    board = data["leaderboard_rows"]
+    board = data.get("leaderboard_rows")
     _require(isinstance(board, list), "invalid candidate leaderboard")
-    missing = {(key, candidate) for key in samples for candidate in CANDIDATE_FAMILIES}
+    grouped = {key: [] for key in samples}
     for item in board:
         _require(
             isinstance(item, dict) and set(item) == set(columns),
             "invalid leaderboard columns",
         )
         key = (item["regime_id"], item["realization_seed"]) if regime else item["lane"]
-        identity = (key, item["candidate"])
-        _require(identity in missing, "unknown or duplicate candidate on a split")
-        missing.remove(identity)
+        _require(key in samples, "unknown candidate split")
+        grouped[key].append(item)
         sample = samples[key]
         _expect(item, locked_split_scored=True)
         if regime:
@@ -282,7 +286,8 @@ def _check_leaderboard(data: dict, *, regime: bool) -> None:
             )
         else:
             _expect(item, n_scored_steps=sample["provenance"]["n_scored_steps"])
-    _require(not missing, "incomplete candidate leaderboard")
+    for key, sample in samples.items():
+        check_scores(sample, grouped[key], regime=regime, flat=True)
     if "leaderboard_csv_sha256" in data:
         projected = leaderboard_csv_bytes(board, columns)
         _require(
@@ -326,7 +331,8 @@ def _measurement(
 
 def validate_lanes(data: dict, *, diagnostic: bool = False) -> None:
     """Require every declared lane, including failures, to carry its own verdict."""
-    if not any(
+    full = declares_scores(data)
+    if not full and not any(
         k in data
         for k in ("run_parameters", "schema", "diagnostic_lanes", "robustness_summary")
     ):
@@ -354,7 +360,23 @@ def validate_lanes(data: dict, *, diagnostic: bool = False) -> None:
     exact = _exact_producer(data)
     if exact and diagnostic:
         _expect(params, diagnostic=True, canonical=False, expected_cell_count=len(ids))
-    check_samples = diagnostic and (exact or "leaderboard_rows" in data)
+    check_samples = diagnostic and (exact or full)
+    embedded = not diagnostic and (
+        full or any("candidate_rows" in row for row in rows.values())
+    )
+    if embedded:
+        from .sota_program_harness import (
+            AIF_CANDIDATE_NAME,
+            SOTA_PROGRAM_LEADERBOARD_HEADER,
+        )
+
+        if full or "aif_candidate" in data:
+            _expect(data, aif_candidate=AIF_CANDIDATE_NAME)
+        if full or "candidate_table_contract" in data:
+            _expect(
+                data["candidate_table_contract"],
+                columns=SOTA_PROGRAM_LEADERBOARD_HEADER,
+            )
     passed = []
     for name in ids:
         row = rows[name]
@@ -365,6 +387,8 @@ def validate_lanes(data: dict, *, diagnostic: bool = False) -> None:
         passed.append(clears and safe)
         if check_samples:
             _check_retained_reports(name, row, params)
+        if embedded:
+            check_scores(row, row.get("candidate_rows"), regime=False, flat=False)
     if check_samples:
         _check_leaderboard(data, regime=False)
     if exact or "gate_clears" in data:
@@ -428,6 +452,14 @@ def _check_regime(
         means.append(mean)
         lows.append(low)
         highs.append(high)
+    if declares_scores(data):
+        _expect(
+            summary,
+            best_aif_candidates=sorted({r["best_aif_candidate"] for r in draws}),
+            strongest_fair_baselines=sorted(
+                {r["strongest_fair_baseline"] for r in draws}
+            ),
+        )
     _expect(summary, gate_clears=all(clears))
     if exact or "all_leakage_floor_ok" in summary:
         _expect(summary, all_leakage_floor_ok=all(safe))
@@ -462,7 +494,8 @@ def _check_regime(
 
 def validate_regimes(data: dict, *, diagnostic: bool = False) -> None:
     """Check a declared seed-by-regime grid and its all-realization rule."""
-    if not any(
+    full = declares_scores(data)
+    if not full and not any(
         k in data
         for k in (
             "run_parameters",
@@ -557,12 +590,12 @@ def validate_regimes(data: dict, *, diagnostic: bool = False) -> None:
             exact=exact,
             complete=diagnostic or "canonical" in params or "schema" in data,
         )
-    if exact or "leaderboard_rows" in data:
+    if exact or full:
         _check_leaderboard(data, regime=True)
-    if (exact and not diagnostic) or "gate_clears" in data:
+    if ((exact or full) and not diagnostic) or "gate_clears" in data:
         cleared = [summaries[name] for name in ids if summaries[name]["gate_clears"]]
         _expect(data, gate_clears=bool(cleared), cleared_regime_count=len(cleared))
-        if exact:
+        if exact or (full and not diagnostic):
             from .aif_regime_search import _best_cleared_regime
 
             selected = _best_cleared_regime(cleared)
