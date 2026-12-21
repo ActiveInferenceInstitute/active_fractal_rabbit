@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 
 from .artifact_checks import _expect, _number, _require
@@ -58,10 +60,33 @@ def _auc_row(row: dict, n: int) -> list[float]:
     return markov.tolist()
 
 
-def validate_integrity(data: dict) -> None:
+def _null_scores(control: dict, n: int) -> np.ndarray:
+    """The tail, mean and interpolated p95 must come from one set of draws."""
+    draws = control.get("null_auc_by_draw")
+    _require(isinstance(draws, list) and len(draws) == n, "missing null_auc_by_draw")
+    scores = np.array([_number(v, "null_auc_by_draw", 0, 1) for v in draws])
+    threshold = float(np.percentile(scores, 95))
+    real = _number(control["real_auc"], "real_auc", 0, 1)
+    _expect(control, null_p95=threshold, gate_passed=real > threshold)
+    return scores
+
+
+def validate_integrity(
+    data: dict, *, lane: str | None = None, observations_sha256: str | None = None
+) -> None:
     """Reject partial, stale or contradictory integrity results."""
     _expect(data, schema=POISONING_ROBUSTNESS_SCHEMA)
     _expect(data, status="completed", protocol="reported_prefix_v1", mid_rate=1 / 6)
+    _require(data.get("lane") in ("fixture", "external", "unspecified"), "invalid lane")
+    digest = data.get("observations_sha256")
+    _require(
+        isinstance(digest, str) and bool(re.fullmatch("[0-9a-f]{64}", digest)),
+        "invalid observations_sha256",
+    )
+    if lane is not None:
+        _expect(data, lane=lane)
+    if observations_sha256 is not None:
+        _expect(data, observations_sha256=observations_sha256)
     _require(_number(data.get("smoothing"), "smoothing") > 0, "invalid smoothing")
     _require(type(data["n_scored"]) is int and data["n_scored"] > 3, "invalid n_scored")
     _require(type(data["n_null"]) is int and data["n_null"] > 0, "invalid n_null")
@@ -104,15 +129,14 @@ def validate_integrity(data: dict) -> None:
             # The unshuffled null-control AUC is the very first paired
             # reference score at the declared middle rate in each protocol.
             first_auc = rows[f"{data['mid_rate']:.4f}"]["paired_auc_by_seed"][0][0]
-            _number(null[mode]["null_mean"], "null_mean", 0, 1)
-            k, n_null = null[mode]["null_exceedances"], data["n_null"]
-            _require(
-                type(k) is int and 0 <= k <= n_null,
-                f"{role} {mode} invalid null_exceedances",
-            )
+            n_null = data["n_null"]
+            scores = _null_scores(null[mode], n_null)
+            k = int(np.count_nonzero(scores >= first_auc))
             _expect(
                 null[mode],
                 real_auc=float(first_auc),
+                null_exceedances=k,
+                null_mean=float(scores.mean()),
                 seed=seeds[0],
                 mode=mode,
                 rate=data["mid_rate"],
@@ -120,18 +144,7 @@ def validate_integrity(data: dict) -> None:
                 empirical_tail_fraction=k / n_null,
                 p_value=(k + 1) / (n_null + 1),
             )
-            # In ascending order the last k draws are at least the real AUC.
-            # Linear p95 may land on either side when its two ranks straddle
-            # the first such draw. Otherwise its side is determined.
-            rank = 95 * (n_null - 1)
-            lower, upper = rank // 100, (rank + 99) // 100
-            first_exceedance = n_null - k
-            _require(
-                lower < first_exceedance
-                if null[mode]["gate_passed"]
-                else upper >= first_exceedance,
-                f"{role} {mode} null_exceedances contradict null_p95",
-            )
+        _null_scores(power, data["n_null"])
         _expect(
             power,
             seed=seeds[0],

@@ -80,6 +80,11 @@ check instead takes the difference within each seed and tests whether its
 lower endpoint exceeds zero. The two decisions can differ. Even in a
 combined run this panel describes the fixture. Consult the separate
 `poisoning_robustness_external.json` for simulator results when available.
+Each control retains its shuffled AUCs in draw order. The reader checks
+the interpolated percentile, the count at or above the observed score and
+the mean against those same draws. The benchmark also matches the lane
+and the digest of the parsed observations. Regenerate earlier summaries
+without these fields in an isolated directory before using them as evidence.
 
 ### How many distinct inputs were tested?
 

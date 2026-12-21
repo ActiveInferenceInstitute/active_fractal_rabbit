@@ -15,6 +15,7 @@ from .figure_style import (
     editorial_palette,
     manuscript_rcparams,
 )
+from .fractalrabbit import waypoint_sha256
 from .hardened_anomaly import markov_surprise_baseline
 from .inference import run_fixed_transition_baseline
 from .prequential_integrity import reported_prefix_surprise
@@ -135,6 +136,7 @@ def _control(scores, labels, mask, n_null, seed, *, mode, power=False):
         "rate": _MID,
         "mode": mode,
         "real_auc": float(real),
+        "null_auc_by_draw": null.tolist(),
         "null_p95": p95,
         "gate_passed": bool(real > p95),
     }
@@ -196,12 +198,15 @@ def run_poisoning_robustness(
     sequence: ObservationSequence,
     *,
     smoothing: float,
+    lane: str = "unspecified",
     fractions: tuple[float, ...] = (1 / 12, 1 / 6, 1 / 4, 1 / 3),
     n_seeds: int = 12,
     n_null: int = 40,
     seed: int = 0,
 ) -> dict[str, object]:
     """Pair the two training protocols with identical damage, controls and thresholds."""
+    if lane not in {"fixture", "external", "unspecified"}:
+        raise ValueError("invalid integrity lane")
     keys = [f"{rate:.4f}" for rate in fractions]
     if (
         _MID not in fractions
@@ -256,6 +261,8 @@ def run_poisoning_robustness(
         "schema": POISONING_ROBUSTNESS_SCHEMA,
         "status": "completed",
         "protocol": "reported_prefix_v1",
+        "lane": lane,
+        "observations_sha256": waypoint_sha256(sequence.observations),
         "seed_order": list(range(seed, seed + n_seeds)),
         "n_null": n_null,
         "mid_rate": _MID,
@@ -438,7 +445,10 @@ def run_and_write_poisoning_robustness(
         config, observations_path, requested_role="poisoning-robustness observations"
     )
     payload = run_poisoning_robustness(
-        sequence, smoothing=config.inference.model.smoothing, seed=seed
+        sequence,
+        smoothing=config.inference.model.smoothing,
+        seed=seed,
+        lane=config.fractalrabbit.execution,
     )
     output = Path(out_path)
     output.parent.mkdir(parents=True, exist_ok=True)
