@@ -136,8 +136,14 @@ without these fields in an isolated directory before using them as evidence.
 
 ### How many distinct inputs were tested?
 
-In **Privacy**, inspect availability and distinct inputs before counting
-passes. The repeat audit checks the generation ID, execution lane and
+In **Privacy**, both results use the configured fixture and each completed
+variance draw. A success on the fixture alone can therefore give a positive
+count even when every variance draw fails. Copies count toward completion.
+Identical sequences of parsed reports count once in the distinct total.
+Unavailable draws enter neither total. The downloaded measurements list the
+fixture first, followed by the requested draws and their availability.
+
+The repeat audit checks the generation ID, execution lane and
 expected draw count against the variance file. For each completed repeat
 it checks the file digest and the digest of the parsed waypoint rows.
 Changing number formatting or line endings cannot create a new draw.
@@ -145,8 +151,7 @@ The repeated criteria require at least two current simulator results,
 all distinct from the configured fixture, both distributed samples and one
 another. The producer records those exclusions using the parsed observations.
 A standalone replay can score files without establishing a current producer.
-Distinct observations
-alone leave statistical independence unknown.
+Distinct observations alone leave statistical independence unknown.
 
 The joint test requires both excess utility and event uniqueness to stay
 level or fall at every coarsening step. The reader checks the measurements

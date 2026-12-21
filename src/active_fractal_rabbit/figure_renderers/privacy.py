@@ -317,7 +317,7 @@ def _privacy_utility_repeats(
                 if name == "canonical_fixture"
                 else name.replace("variance_realization_", "Draw ")
             )
-            if row.get("duplicate_of_canonical"):
+            if row.get("duplicate_of") or row.get("duplicate_of_canonical"):
                 name += " (copy)"
             names.append(name)
             if i % 2 == 0:

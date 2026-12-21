@@ -213,11 +213,17 @@
       ["Uniqueness", fmt(row.finest_reid_event_uniqueness, 4), fmt(row.coarsest_reid_event_uniqueness, 4)]
     ]), el("strong", row.min_collection_found ? "Minimum collection found" : "No minimum collection found"));
   }
-  text("privacy-lead", audit.n_graceful_degradation + " of " + audit.completed_count +
-    " completed inputs satisfy both trends. " + audit.distinct_draws + " distinct inputs, " +
-    audit.distinct_variance_inputs + " distinct from the fixture, " +
-    audit.unavailable_count + " unavailable. " + (audit.can_claim_graceful_repeated_tradeoff
-      ? "The repeated trade-off criterion clears." : "The repeated trade-off criterion fails."));
+  get("privacy-lead").querySelectorAll("[data-repeat]").forEach(node => {
+    node.textContent = audit[node.dataset.repeat];
+  });
+  text("repeat-verdict", audit.can_claim_graceful_repeated_tradeoff
+    ? "The repeated trade-off criterion clears." : "The repeated trade-off criterion fails.");
+  list("repeat-counts", [
+    ["Completed variance draws", audit.producer_bound_count],
+    ["Unavailable variance draws", audit.unavailable_count],
+    ["Distinct inputs including the fixture", audit.distinct_draws],
+    ["Distinct inputs beyond the fixture", audit.distinct_variance_inputs]
+  ]);
   draws.append(group("div", "rowhead", el("span", "Input"), el("span", "Utility"), el("span", "Risk")));
   audit.rows.forEach((r, i) => {
     const id = i ? "Draw " + String(i).padStart(2, "0") : "Fixture";

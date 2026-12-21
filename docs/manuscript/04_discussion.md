@@ -26,11 +26,11 @@ The AIF-deepening audit in [@fig:aif-deepening-candidates] separates modular sur
 
 ![{{FIG_CAPTION_AIF_DEEPENING_CANDIDATES}}](../../output/figures/aif_deepening_candidates.png){#fig:aif-deepening-candidates width={{FIGURE_WIDTH}}%}
 
-## The Fair Ladder Assigns Most Gain to Soft Marginalization {#sec:discussion-fair-ladder}
+## The Fair Ladder on the Configured Fixture {#sec:discussion-fair-ladder}
 
 The active-inference lane uses the same traveller-disjoint split as the transparent baselines and is scored by prequential next-cell loss [@dawid1984prequential; @luca2023trajectory_overlap; @gneiting2007scoring]. Across the structural sweep, the best inference loss is {{AIF_SWEEP_BEST_LOSS}} nats, above the strongest baseline's lower confidence bound. The claim gate stays `{{SOTA_CLAIM_GATE_STATUS}}`. The oracle-fed predictor receives the true previous cell. The fair ladder ([@fig:fair-inference]) uses a common source of transition counts and compares different treatments of the previous observation. The hard MAP estimate scores {{FAIR_HARD_LOSS}} nats, single-step soft marginalization {{FAIR_SOFT_LOSS}} nats, recursive active inference {{FAIR_AIF_LOSS}} nats and the oracle-fed reference {{FAIR_ORACLE_LOSS}} nats.
 
-At the lowest smoothing setting, soft marginalization improves on the hard point estimate by {{FAIR_SOFT_MARG_GAIN}} nats. The single-step predictor leads the recursive filter at this setting. The ordering reverses as smoothing increases. At the highest setting, the recursive filter leads by {{FAIR_NOISE_ADV_HIGH}} nats.
+On the configured fixture at the lowest smoothing setting, soft marginalization improves on the hard point estimate by {{FAIR_SOFT_MARG_GAIN}} nats. The single-step predictor leads the recursive filter at this setting. The ordering reverses as smoothing increases. At the highest setting, the recursive filter leads by {{FAIR_NOISE_ADV_HIGH}} nats.
 
 The sweep holds the observed cell sequence fixed. The smoothing parameter spreads the fitted emission likelihood across cells and changes the pseudocounts used to estimate transitions. The single-step predictor normalizes the current likelihood alone. The recursive filter also starts from a fitted initial prior. Their difference therefore combines initialization and recursive updating. It cannot isolate the effect of either change or of corrupting reports. The explicit flip experiment above addresses that question directly.
 
