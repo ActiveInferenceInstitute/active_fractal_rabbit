@@ -44,6 +44,11 @@ class TokenProvenanceSpec:
 # artifact to exist and re-derives each token from its declared path.
 STUDY_RESULT_SPECS = (
     TokenProvenanceSpec(
+        "FAIR_NOISE_ADV_HIGH",
+        "output/runs/fair_inference.json",
+        ("noise_sweep", "points", -1, "aif_advantage_over_soft"),
+    ),
+    TokenProvenanceSpec(
         "PARTIAL_OBS_INSPECTED_DRAW_COUNTS",
         "output/runs/partial_observability_analysis.json",
         ("inspected_draw_counts",),
@@ -1068,11 +1073,6 @@ DEFAULT_TOKEN_PROVENANCE: tuple[TokenProvenanceSpec, ...] = (
         "FAIR_SOFT_MARG_GAIN",
         "output/runs/fair_inference.json",
         ("ladder", "decomposition_nats", "soft_marginalization_gain"),
-    ),
-    TokenProvenanceSpec(
-        "FAIR_NOISE_ADV_HIGH",
-        "output/runs/fair_inference.json",
-        ("noise_sweep", "advantage_range_nats", 1),
     ),
     TokenProvenanceSpec(
         "FAIR_SOTA_AIF_BEST_RATE",

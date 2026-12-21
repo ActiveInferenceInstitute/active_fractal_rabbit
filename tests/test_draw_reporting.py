@@ -141,3 +141,89 @@ def test_gap_source_and_scope_follow_the_draw_used_for_scoring(tmp_path):
         assert "pinned synthetic simulator" not in data["caveat"]
         assert "full sequence" in data["caveat"]
         assert _tokens(anticipatory_analysis=data)["GAP_FILL_SOURCE"] == source
+
+
+def test_highest_smoothing_point_can_be_below_the_maximum():
+    sweep = {
+        "advantage_range_nats": [-0.25, 0.7],
+        "points": [
+            {"emission_smoothing": 0.05, "aif_advantage_over_soft": -0.25},
+            {"emission_smoothing": 0.5, "aif_advantage_over_soft": 0.7},
+            {"emission_smoothing": 2.0, "aif_advantage_over_soft": 0.1},
+        ],
+    }
+    tokens = _tokens(fair_inference={"noise_sweep": sweep})
+    assert float(tokens["FAIR_NOISE_ADV_HIGH"]) == pytest.approx(0.1)
+
+
+def test_ladder_omits_correlated_step_whiskers_and_names_the_prior(
+    tmp_path, monkeypatch
+):
+    from matplotlib.container import ErrorbarContainer
+    from matplotlib.figure import Figure
+    from active_fractal_rabbit.figure_renderers.baselines import _fair_inference
+
+    figures = []
+    monkeypatch.setattr(
+        Figure, "savefig", lambda fig, *args, **kwargs: figures.append(fig)
+    )
+    _fair_inference(
+        {
+            "ladder": {
+                "losses": {"oracle": 0.2, "honest_aif": 0.4},
+                "ci": {"oracle": [0.1, 0.3], "honest_aif": [0.2, 0.5]},
+            },
+            "noise_sweep": {
+                "points": [
+                    {"emission_smoothing": 0.05, "aif_advantage_over_soft": -0.2}
+                ]
+            },
+        },
+        tmp_path / "ladder.png",
+        {},
+    )
+    left, right = figures[0].axes
+    assert not any(isinstance(c, ErrorbarContainer) for c in left.containers)
+    assert "initial prior" in right.get_title(loc="left").lower()
+
+
+def test_mechanism_artists_distinguish_draw_mean_envelope_and_diagnostics(
+    tmp_path, monkeypatch
+):
+    from matplotlib.figure import Figure
+    from active_fractal_rabbit.figure_renderers.evidence import (
+        _regime_mechanism_synthesis,
+    )
+
+    figures = []
+    monkeypatch.setattr(
+        Figure, "savefig", lambda fig, *args, **kwargs: figures.append(fig)
+    )
+    _regime_mechanism_synthesis(
+        {
+            "regimes": [
+                {
+                    "regime_id": "disjoint",
+                    "mean_advantage_nats": -0.175,
+                    "clustered_ci_low": -0.25,
+                    "clustered_ci_high": -0.08,
+                    "n_realizations": 2,
+                    "diagnostic_is_first_draw": True,
+                    "mechanism_verdict": "loses_to_fair_baseline",
+                }
+            ]
+        },
+        tmp_path / "mechanism.png",
+        {},
+    )
+    ax = figures[0].axes[0]
+    labels = (ax.get_title(loc="left") + " " + ax.get_xlabel()).lower()
+    assert "mean" in labels and "2 draws" in labels
+    assert "envelope" in labels and "first draw" in labels
+    assert any(
+        np.allclose(segment, [[-0.25, 0], [-0.08, 0]])
+        for c in ax.collections
+        if hasattr(c, "get_segments")
+        for segment in c.get_segments()
+        if np.shape(segment) == (2, 2)
+    )

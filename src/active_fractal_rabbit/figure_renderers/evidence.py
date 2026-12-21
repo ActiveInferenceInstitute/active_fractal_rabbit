@@ -405,7 +405,7 @@ _MECHANISM_VERDICT_COLORS: dict[str, str] = {
 _MECHANISM_VERDICT_LABELS: dict[str, str] = {
     "trivial_by_construction": "trivial (negative control)",
     "confined_uninterpretable": "confined (uninterpretable)",
-    "null_no_signal": "null (CI straddles zero)",
+    "null_no_signal": "direction unresolved",
     "loses_to_fair_baseline": "loses to fair baseline",
     "confound_explained": "confound-explained",
     "nominal_win_not_multiplicity_robust": "nominal win, not multiplicity-robust",
@@ -416,8 +416,7 @@ _MECHANISM_VERDICT_LABELS: dict[str, str] = {
 def _regime_mechanism_synthesis(
     summary: dict[str, object], path: Path, palette: dict[str, str]
 ) -> None:
-    """WHERE/HOW MUCH/WHY map: per-regime AIF-vs-fair magnitude+CI, colored by mechanism
-    verdict, with confound-battery and mobility standing annotated per row."""
+    """Show cross-draw means, outer interval endpoints and single-draw controls."""
 
     rows = summary.get("regimes") or []
     fig, ax = plt.subplots(figsize=(13.4, max(4.5, 1.15 * max(len(rows), 1) + 1.5)))
@@ -452,18 +451,13 @@ def _regime_mechanism_synthesis(
         for v in verdicts
     ]
 
-    xerr_low = [max(0.0, adv - lo) for adv, lo in zip(advantages, ci_low)]
-    xerr_high = [max(0.0, hi - adv) for adv, hi in zip(advantages, ci_high)]
-    ax.errorbar(
-        advantages,
-        y,
-        xerr=[xerr_low, xerr_high],
-        fmt="none",
-        ecolor=palette.get("gray", "#888888"),
-        elinewidth=1.4,
-        capsize=4,
-        zorder=1,
-    )
+    # Plot endpoints directly. A bootstrap interval need not contain its estimate.
+    color = palette.get("gray", "#888888")
+    ax.hlines(y, ci_low, ci_high, colors=color, linewidth=1.4, zorder=1)
+    for limit in (ci_low, ci_high):
+        ax.plot(
+            limit, y, linestyle="none", marker="|", markersize=8, color=color, zorder=1
+        )
     ax.scatter(
         advantages, y, s=150, c=colors, edgecolor="#111111", linewidth=0.7, zorder=3
     )
@@ -472,16 +466,32 @@ def _regime_mechanism_synthesis(
     labels = [str(r.get("regime_id", "?")).replace("_", "\n") for r in ordered]
     ax.set_yticks(y)
     ax.set_yticklabels(labels, fontsize=TICK_FONT_SIZE)
-    ax.set_xlabel(
-        "AIF advantage over strongest fair baseline (nats; negative = AIF loses)"
+    counts = {r.get("n_realizations") for r in ordered}
+    count = next(iter(counts)) if len(counts) == 1 else None
+    population = (
+        f"{count} draws"
+        if count and count > 1
+        else ("1 draw" if count == 1 else "draws")
     )
-    ax.set_title("Where, how much, and why: per-regime AIF mechanism map", loc="left")
+    diagnostics = (
+        "the first draw"
+        if all(r.get("diagnostic_is_first_draw") for r in ordered)
+        else "one diagnostic draw"
+    )
+    ax.set_xlabel("Strongest fair loss − AIF loss (nats). Positive values favor AIF.")
+    ax.set_title(
+        f"Mean over {population} (dots) and envelope of per-draw intervals (lines)\n"
+        f"Model names, losses, confound checks and mobility refer to {diagnostics}.",
+        loc="left",
+        fontsize=SMALL_LABEL_FONT_SIZE,
+        pad=12,
+    )
 
     # Explicit x-range with generous right-side padding for the per-row battery/mobility
     # annotation text, sized from the data itself rather than a hardcoded guess (memory:
     # figure-caption-audit / repeated annotation-collision fixes earlier this session).
-    x_min = min([*ci_low, 0.0])
-    x_max = max([*ci_high, 0.0])
+    x_min = min([*ci_low, *advantages, 0.0])
+    x_max = max([*ci_high, *advantages, 0.0])
     span = (x_max - x_min) or 1.0
     ax.set_xlim(x_min - span * 0.08, x_max + span * 0.85)
 
