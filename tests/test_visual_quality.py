@@ -359,12 +359,16 @@ def test_visual_quality_rejects_swapped_registered_figure(tmp_path: Path) -> Non
 
 def test_figure_sources_do_not_reintroduce_tiny_font_literals() -> None:
     root = Path(__file__).resolve().parents[1]
+    package = root / "src" / "active_fractal_rabbit"
     source_paths = [
-        root / "src" / "active_fractal_rabbit" / "figures.py",
-        root / "src" / "active_fractal_rabbit" / "efe_location_frontier.py",
-        root / "src" / "active_fractal_rabbit" / "linkage_risk_frontier.py",
-        root / "src" / "active_fractal_rabbit" / "poisoning_robustness.py",
-        root / "src" / "active_fractal_rabbit" / "sota_program_figures.py",
+        package / "figures.py",
+        package / "figure_style.py",
+        *sorted((package / "figure_renderers").rglob("*.py")),
+        package / "spatial_resolution_frontier.py",
+        package / "efe_location_frontier.py",
+        package / "linkage_risk_frontier.py",
+        package / "poisoning_robustness.py",
+        package / "sota_program_figures.py",
     ]
     violations: list[str] = []
     for source_path in source_paths:
@@ -387,9 +391,22 @@ def test_figure_sources_do_not_reintroduce_tiny_font_literals() -> None:
 
     assert violations == []
 
-    figure_source = source_paths[0].read_text(encoding="utf-8")
-    partial_section = figure_source.split("def _partial_observability", 1)[1].split(
-        "def _sequence_baselines", 1
-    )[0]
-    assert 'set_ylabel("soft-belief advantage' in partial_section
-    assert 'set_ylabel("AIF advantage' not in partial_section
+
+def test_partial_observability_attributes_the_advantage_to_soft_belief() -> None:
+    from inspect import getsource
+
+    from active_fractal_rabbit.figures import _partial_observability
+
+    # Inspect only this renderer. Other panels use different comparisons.
+    labels = [
+        node.args[0].value
+        for node in ast.walk(ast.parse(getsource(_partial_observability)))
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr == "set_ylabel"
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and isinstance(node.args[0].value, str)
+    ]
+    assert any(label.startswith("soft-belief advantage") for label in labels)
+    assert not any(label.startswith("AIF advantage") for label in labels)

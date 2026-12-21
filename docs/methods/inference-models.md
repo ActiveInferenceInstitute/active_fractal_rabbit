@@ -7,7 +7,7 @@ The inference backbone is a discrete-state POMDP constructed from sparse waypoin
 - **Likelihood A(m)** — per-modality observation matrices: P(o(m) | s), normalized columns.
 - **Transition B(u)** — control-conditioned dynamics: P(s' | s, u), learned from within-traveller cell transitions, normalized columns.
 - **Preferences C(m)** — logged preference distributions over observations (zeros by default).
-- **Initial prior D** — P(s₀), seeded from the first included cell with smoothing in the single-factor model.
+- **Initial prior D** — P(s₀), fitted from all included trajectory starts with smoothing in the single-factor model. A masked start contributes nothing. If all starts are masked, smoothing alone yields a uniform prior.
 
 The model is deterministic once constructed and frozen during evaluation. A single control u is selected at each step (nominally `empirical_continuation`, which learns the observed transition distribution; alternatively `high_entropy_exploration` or `identity`). All arrays are built by `pomdp.py` using Dirichlet pseudocounts, with configurable smoothing.
 
@@ -31,6 +31,23 @@ predictive loss at step i is
 
 This recursion has no approximation; it computes exact posterior probabilities. All online-adaptation and modality-weighting levers operate within this same forward-pass structure — no re-inference, no variational fixed-point iteration. Emission smoothing is a dominant control: a sharp emission (low smoothing) makes P(s | obs) peaky, approaching identity when the location observation *is* the cell itself; a diffuse emission leaves the agent uncertain, forcing temporal belief to carry more weight.
 
+### Why the default proxy must tie
+
+For each modality the proxy adds forecast entropy and divergence from preferences.
+This is a cross entropy. Given predicted probabilities `p` and preference
+logits `c`, subtract the maximum logit to get `v` and compute
+`log(sum(exp(v))) - p @ v`. Uniform logits make the dot product exactly
+zero. Summing separately rounded entropy and divergence let numerical noise
+choose the next control, even though the policy trace displayed a tie.
+The direct expression leaves every control tied exactly. The first declared
+control wins, so the default filter and fixed empirical-continuation
+baseline must match report by report. Changing the declaration order can
+therefore change the trace. A peaked preference still changes the score.
+
+The [factorial forecast diagnostic](joint-forecast.md) asks a different
+question. It uses a speed-specific risk and ambiguity score with a tunable
+preference, independent of the single-factor proxy.
+
 ## The Evaluation Harness Uses Locked Splits
 
 The ordinary pipeline reports in-sample diagnostics and separately scores
@@ -50,7 +67,7 @@ The core fair-comparison finding decomposes inference gains by holding the trans
 ```
 pred[i] = counts[:, true_prev_cell] / sum
 ```
-The oracle predictor receives the true previous cell — the leaderboard predictor and adversarial probe both use it. This is the transparent SOTA baseline's advantage: it receives oracle knowledge, so it sets the minimum achievable loss on the locked split.
+The oracle predictor receives the true previous cell — the leaderboard predictor and adversarial probe both use it. This oracle receives extra information. More flexible predictors can still outperform this particular transition estimator.
 
 ### Hard Predictor Commits to a Point Estimate
 ```

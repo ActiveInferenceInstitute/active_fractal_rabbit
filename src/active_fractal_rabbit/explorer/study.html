@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Study review · Active FractalRabbit</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header class="bar">
+  <div class="wrap row">
+    <b class="brand"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M1 28 9 7 15 24 24 4 31 22M3 14 21 28 30 9" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="24" cy="4" r="3" fill="currentColor"/></svg>Active FractalRabbit</b>
+    <span class="tag">Synthetic study &nbsp; / &nbsp; Offline</span>
+    <button id="export" type="button">Save measurements ↓</button>
+  </div>
+</header>
+<main class="wrap">
+<nav aria-label="Evidence views">
+  <button aria-controls="comparisons" aria-pressed="true"><small>01</small> Comparisons</button>
+  <button aria-controls="integrity" aria-pressed="false"><small>02</small> Integrity</button>
+  <button aria-controls="privacy" aria-pressed="false"><small>03</small> Privacy</button>
+  <button aria-controls="targets" aria-pressed="false"><small>04</small> Prediction</button>
+</nav>
+<noscript>Enable JavaScript to explore the embedded measurements offline.</noscript>
+<section id="comparisons">
+  <h1>Which comparisons survive?</h1>
+  <p class="lead" id="headline"></p>
+  <div class="controls">
+    <label>Show <select id="scope"><option value="all">All comparisons</option><option value="primary">Primary only</option><option value="diagnostic">Diagnostics only</option></select></label>
+    <label>Decision <select id="rule"><option value="holm">Holm</option><option value="bh">Benjamini–Hochberg</option><option value="individual">Individual interval</option></select></label>
+    <output id="count" aria-live="polite"></output>
+  </div>
+  <div class="columns">
+    <article>
+      <div class="row"><h2>All tests in the selected group</h2><span class="tag">Select a mark</span></div>
+      <p class="note">Each tile is one comparison, ordered by reported p-value within its family.</p>
+      <div id="matrix"></div>
+      <div class="key"><span>✓ Clears</span><span>· Does not clear</span></div>
+    </article>
+    <article class="emphasis" aria-live="polite" aria-atomic="true">
+      <div class="tag" id="family"></div><h2 id="selected"></h2>
+      <div id="decision"></div><dl id="inspect"></dl><p class="note" id="why"></p>
+    </article>
+  </div>
+  <p class="footnote">Selecting a group changes the display only. The two adjustments always use the original family. A positive mean gain favors the candidate. A corrected win also requires the individual interval test. The program separately requires every canonical lane to pass its leakage screen.</p>
+</section>
+<section id="integrity" hidden>
+  <h1>What did the detector know?</h1>
+  <p class="lead">The same damaged reports are scored twice. The first filter updates its counts after scoring each report. The second has access to the full clean fixture, including future reports.</p>
+  <div class="controls">
+    <label>Disturbance <select id="mode"><option value="teleport">Teleport</option><option value="label_flip">Label flip</option><option value="drift">Cyclic shift</option></select></label>
+    <label>Rate <select id="rate"></select></label>
+    <output id="sample"></output>
+  </div>
+  <div class="columns">
+    <article><h2>Detection across seeds</h2><p class="note">Area under the ROC curve (AUC). Higher scores separate changed reports more reliably.</p><div id="detection"></div>
+      <p class="note">The dot marks the mean. Each line spans the 2.5th to 97.5th percentiles of the perturbation seeds. Chance is 0.5.</p></article>
+    <article class="emphasis" aria-live="polite"><div class="tag">Paired comparison</div><h2 id="sensitivity"></h2>
+      <dl id="deltas"></dl><p class="note">A filter clears when its lower AUC bound exceeds the upper Markov bound. The paired difference is a separate check.</p></article>
+  </div>
+  <p class="footnote" id="joint-gate"></p>
+  <details id="controls"><summary>Inspect the single-seed controls</summary><div id="control-scores"></div></details>
+  <details><summary>Inspect paired scores by seed</summary><div id="pairs"></div></details>
+  <p class="footnote">The prefix filter and Markov baseline learn counts from earlier reports in stored traveller order. The filter also reads time, speed and burst categories from the clean reports. Speed uses the original coordinates. The grid and bins are fixed before any cells change. These synthetic checks compare different information sets on one fixture.</p>
+</section>
+<section id="privacy" hidden>
+  <h1>Does coarsening behave consistently?</h1>
+  <p id="privacy-lead" class="lead">Across the configured fixture and completed variance draws,
+    both trends held for <b data-repeat="n_graceful_degradation"></b> of <b data-repeat="completed_count"></b>.
+    A minimum-collection grid existed for <b data-repeat="n_min_collection_found"></b> of these inputs.
+    <span id="repeat-verdict"></span></p>
+  <div class="columns">
+    <article><h2>Repeat audit</h2>
+      <dl id="repeat-counts"></dl>
+      <p class="note">Select an input. A check means the specified quantity never rose as the grid coarsened.</p>
+      <div id="draws"></div></article>
+    <article class="emphasis" aria-live="polite"><div id="draw-id" class="tag"></div><h2 id="joint"></h2>
+      <div id="tradeoff"></div><p class="note">Utility is measured in excess bits. Event uniqueness is a synthetic risk indicator. The decision uses every grid, including the intermediate ones.</p></article>
+  </div>
+  <p class="footnote">The completed total includes the fixture and each completed variance draw, even copies.
+    The distinct total counts identical sequences of parsed reports once. Unavailable draws enter neither total.
+    Distinct inputs do not establish statistical independence. These synthetic results offer no real-world privacy guarantee.</p>
+</section>
+<section id="targets" hidden>
+  <h1>What exactly is being predicted?</h1>
+  <p class="lead">A cell and a multi-field report are different prediction targets. Read loss within a common target and set of scored rows.</p>
+  <div class="columns">
+    <article><h2>Fixture model inventory</h2><p class="note">Lower loss in nats is better within a matched comparison.</p><div id="inventory"></div><p class="note" id="coverage"></p></article>
+    <article class="emphasis"><div class="tag">Separate gap-filling test</div><h2>Skill relative to persistence</h2><p id="gaps-source" class="note"></p><dl id="skills"></dl><p class="note" id="edge"></p></article>
+  </div>
+</section>
+<details class="sources">
+  <summary>Source files and SHA-256 digests</summary>
+  <p class="note">The six source files passed consistency checks at export. Use the verification command against the original study directory to check this copy.</p>
+  <dl id="files"></dl>
+</details>
+<footer class="row"><span>Active FractalRabbit · Synthetic evidence</span><span>Single study · No network required</span></footer>
+</main>
+<script type="application/json" id="payload">/*DATA*/</script>
+<script>/*SCRIPT*/</script>
+</body></html>

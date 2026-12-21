@@ -250,6 +250,51 @@ def test_higher_order_backoff_is_history_sensitive_and_protocol_compatible() -> 
     assert not np.allclose(dist, cand.predict(changed))
 
 
+def test_higher_order_matches_scalar_triples_at_every_prefix() -> None:
+    """Match overlapping/repeated successors and both backoff branches exactly."""
+    rng = np.random.default_rng(34)
+    n = 5
+    raw = rng.random((n, n))
+    transition = raw / raw.sum(axis=0, keepdims=True)
+    # The second channel permutes the MAP cells away from the observation IDs.
+    emission = emission_matrix(n, 0.3)
+    history = np.r_[
+        np.zeros(15, dtype=int), [1, 0, 2, 0, 1, 0], rng.integers(n, size=100)
+    ]
+    candidate = HigherOrderBackoffMarkovCandidate(smoothing=0.1)
+    for channel in (emission, np.roll(emission, 1, axis=1)):
+        for end in range(1, history.size + 1):
+            past = history[:end]
+            context = _ctx(
+                n_states=n,
+                emission=channel,
+                transition=transition,
+                past=past,
+                prev_obs=past[-1],
+            )
+            posteriors = _emission_posteriors(channel, past)
+            cells = np.argmax(posteriors, axis=1).tolist()
+            first = FirstOrderMarkovCandidate().predict(context)
+            expected = first
+            if len(cells) >= 3:
+                counts = np.full(n, candidate.smoothing)
+                found = False
+                for i in range(len(cells) - 2):
+                    if cells[i : i + 2] == cells[-2:]:
+                        counts[cells[i + 2]] += 1.0
+                        found = True
+                returns = candidate.smoothing + posteriors.sum(axis=0)
+                weight = candidate.higher_order_weight if found else 0.0
+                expected = (
+                    (1.0 - weight - candidate.return_weight) * first
+                    + weight * (counts / counts.sum())
+                    + candidate.return_weight * (returns / returns.sum())
+                )
+            np.testing.assert_array_equal(
+                candidate.predict(context), expected / expected.sum()
+            )
+
+
 def test_higher_order_backoff_falls_to_first_order_with_insufficient_history() -> None:
     n, eps = 5, 0.3
     em = emission_matrix(n, eps)

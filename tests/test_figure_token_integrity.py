@@ -160,6 +160,10 @@ def test_default_registry_entries_have_source_and_boundary_contracts() -> None:
         assert entry.alt_text == entry.caption
         assert " Evidence: " in entry.caption
         assert " Boundary: " in entry.caption
+        if entry.key == "sequence_baselines":
+            assert "synthetic reports" in entry.caption
+            assert "next-cell loss" in entry.caption
+            assert "first report is excluded" in entry.caption
         if entry.key == "dataflow":
             assert entry.source == "source pipeline modules"
             assert entry.data_derived is False

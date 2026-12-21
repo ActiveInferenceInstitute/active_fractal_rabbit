@@ -5,6 +5,7 @@ from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 from active_fractal_rabbit.config import load_config
 from active_fractal_rabbit.partial_observability import (
@@ -127,6 +128,23 @@ def test_cross_realization_summary_reports_between_draw_spread() -> None:
     assert noisy and noisy[0]["fraction_draws_positive"] == 1.0
 
 
+@pytest.mark.parametrize(
+    "seeds,levels",
+    [((2026, 2026), (0.0, 0.3)), ((2026, 2027), (0.3, 0.3)), ((True, 1), (0.0, 0.3))],
+)
+def test_draw_grid_requires_unique_seed_and_noise_coordinates(seeds, levels):
+    cfg = load_config(ROOT / "configs/default.yaml")
+    with pytest.raises(ValueError, match="distinct"):
+        cross_realization_noisy_emission_advantage(
+            cfg.inference,
+            n_travellers=6,
+            generator_seeds=seeds,
+            eps_levels=levels,
+            noise_seeds=(0,),
+            split_seeds=(20260616,),
+        )
+
+
 def test_writer_keeps_configured_fixture_as_canonical_source_when_external_exists(
     tmp_path: Path,
 ) -> None:
@@ -140,6 +158,11 @@ def test_writer_keeps_configured_fixture_as_canonical_source_when_external_exist
     payload = json.loads(out.read_text(encoding="utf-8"))
 
     assert payload["primary_source"] == "configured_fixture"
+    assert payload["inspected_draw_counts"] == "8, 10 and 12"
+    assert len(set(payload["cross_realization_generator_seeds"])) == 10
+    assert payload["cross_realization_eps_levels"] == [
+        r["eps"] for r in payload["rows"]
+    ]
     assert payload["source"] == "fixture:fractalrabbit_sample_large.csv"
     assert payload["external_lane"]["status"] == "completed"
     assert payload["external_lane"]["source"].endswith("fractalrabbit_sample.csv")

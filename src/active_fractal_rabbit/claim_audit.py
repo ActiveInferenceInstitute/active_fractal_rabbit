@@ -8,11 +8,13 @@ project's evidence ledger and whether high-risk framing remains bounded.
 from __future__ import annotations
 
 import json
+import math
 import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .artifact_checks import _unique_object
 from .claim_ledger import CLAIM_LEDGER_PATH
 from .eval_contract import _any_marker_at_word_boundary
 
@@ -363,9 +365,11 @@ def audit_claims(
     # bare count. The count alone was decorative: it was computed but never made
     # inspectable, so a reviewer could not see WHICH high-risk claims carry no
     # supporting category (artifact/citation/numeric/formal/limitation/roadmap).
-    # This listing is deliberately load-bearing for human review even though the
-    # gate verdict below stays derived from ``violations`` (an unsupported
-    # high-risk claim is a coverage gap to triage, not an automatic hard fail).
+    # The same gap must fail both the CLI and the generated-artifact test.
+    violations.extend(
+        f"{record['location']}: unsupported high-risk claim ({', '.join(record['risk_families'])}): {record['text']}"
+        for record in unsupported_high_risk
+    )
     unsupported_high_risk_claims = [
         {
             "location": record["location"],
@@ -382,7 +386,16 @@ def audit_claims(
 
     numeric_report = _verify_ledger_numeric_content(root, ledger_rows)
     if strict_numeric:
-        violations.extend(numeric_report["violations"])
+        violations.extend(
+            issue
+            for issue in numeric_report["violations"]
+            if issue not in path_report["violations"]
+        )
+        if (
+            not path_report["violations"]
+            and numeric_report["claims_checked_for_numeric_content"] == 0
+        ):
+            violations.append("complete claim ledger has no numeric artifact checks")
 
     payload: dict[str, Any] = {
         "schema": CLAIM_AUDIT_SCHEMA,
@@ -397,6 +410,7 @@ def audit_claims(
         "ledger_numeric_content_checks": numeric_report[
             "claims_checked_for_numeric_content"
         ],
+        "named_metric_checks": numeric_report.get("named_metric_checks", []),
         "numeric_content_warnings": numeric_report["violations"],
         "strict_numeric": strict_numeric,
         "violations": violations,
@@ -606,7 +620,7 @@ def _extract_claim_numbers(text: str) -> list[float]:
     """Best-effort extraction of literal numeric results asserted in claim prose."""
 
     numbers: list[float] = []
-    for match in _CLAIM_NUMBER_RE.finditer(text):
+    for match in _CLAIM_NUMBER_RE.finditer(text.replace("−", "-")):
         try:
             numbers.append(float(match.group(1)))
         except ValueError:  # pragma: no cover - regex guarantees a parseable numeral
@@ -632,6 +646,28 @@ def _flatten_json_numbers(payload: Any) -> set[float]:
     return numbers
 
 
+_METRIC_BINDING = re.compile(r"\bmetric\s+`([^`]+)`")
+
+
+def _verify_named_metric(root: Path, source: str, field: str, stated: float) -> dict:
+    """Bind a deterministic fixture statistic to a single field at six decimals."""
+    try:
+        payload = json.loads(
+            (root / source).read_bytes(), object_pairs_hook=_unique_object
+        )
+        value = payload.get(field) if isinstance(payload, dict) else None
+    except (ValueError, OSError):
+        value = None
+    measured = value if type(value) in (int, float) and math.isfinite(value) else None
+    return {
+        "path": source,
+        "field": field,
+        "stated": stated,
+        "measured": measured,
+        "matched": measured is not None and round(measured, 6) == round(stated, 6),
+    }
+
+
 def _verify_ledger_numeric_content(
     root: Path, ledger_rows: list[dict[str, str]]
 ) -> dict[str, Any]:
@@ -647,16 +683,47 @@ def _verify_ledger_numeric_content(
     """
 
     claims_checked = 0
+    named_checks = []
     violations: list[str] = []
     for row in ledger_rows:
         claim_numbers = _extract_claim_numbers(row["claim"])
+        fields = _METRIC_BINDING.findall(row["source"])
+        if fields and (len(fields) != 1 or len(claim_numbers) != 1):
+            violations.append(f"one metric requires one decimal claim: {row['claim']}")
+            continue
         if not claim_numbers:
             continue
-        json_paths = []
-        for raw in _BACKTICK_PATH_RE.findall(row["source"]):
-            candidate = raw.strip().split("::", 1)[0]
-            if candidate.endswith(".json") and (root / candidate).is_file():
-                json_paths.append(candidate)
+        cited = [
+            raw.strip().split("::", 1)[0]
+            for raw in _BACKTICK_PATH_RE.findall(row["source"])
+        ]
+        json_paths = [path for path in cited if path.endswith(".json")]
+        if fields:
+            # Count citations before testing existence. An absent second file
+            # must not turn an ambiguous measurement into a single binding.
+            if len(json_paths) != 1:
+                violations.append(f"metric {fields[0]} requires one JSON file")
+                continue
+            source = root / json_paths[0]
+            if not source.resolve().is_relative_to(root.resolve()):
+                violations.append(f"metric {fields[0]} requires a local JSON file")
+                continue
+            if not source.is_file():
+                violations.append(
+                    f"claim ledger cites missing local path: {json_paths[0]}"
+                )
+                continue
+            claims_checked += 1
+            check = _verify_named_metric(
+                root, json_paths[0], fields[0], claim_numbers[0]
+            )
+            named_checks.append(check)
+            if not check["matched"]:
+                violations.append(
+                    f"{json_paths[0]} metric {fields[0]} differs from stated {claim_numbers[0]}"
+                )
+            continue
+        json_paths = [path for path in json_paths if (root / path).is_file()]
         if not json_paths:
             continue
         claims_checked += 1
@@ -678,6 +745,7 @@ def _verify_ledger_numeric_content(
                 )
     return {
         "claims_checked_for_numeric_content": claims_checked,
+        "named_metric_checks": named_checks,
         "violations": violations,
     }
 

@@ -250,7 +250,13 @@ def run_factorial_pymdp_inference(
     *,
     policy_mode: str = FULL_POLICY_MODE,
 ) -> FactorialInferenceResult:
-    """Run sequential multi-factor pymdp inference and diagnostic scoring."""
+    """Run sequential multi-factor inference.
+
+    In state-transition mode the dense VFE trace preserves the predictive
+    loss fallback between sentinel checks. Only measured VFE enters the
+    reported mean. The uniform policy and zero EFE arrays in this mode are
+    placeholders for the fixed transition, never policy evaluations.
+    """
 
     _configure_jax_runtime()
     from jax import numpy as jnp
@@ -270,6 +276,7 @@ def run_factorial_pymdp_inference(
     losses = np.zeros(n_steps, dtype=float)
     entropies = np.zeros(n_steps, dtype=float)
     vfe = np.zeros(n_steps, dtype=float)
+    vfe_measured = np.zeros(n_steps, dtype=bool)
     runtimes = np.zeros(n_steps, dtype=float)
     selected_actions = np.zeros((n_steps, len(model.factor_names)), dtype=int)
 
@@ -332,6 +339,7 @@ def run_factorial_pymdp_inference(
                 ),
             )
             vfe[idx] = float(np.asarray(info["vfe"]).reshape(-1)[-1])
+            vfe_measured[idx] = True
             policy_evaluation_steps += 1
         else:
             q_arrays = [np.asarray(q, dtype=float) for q in mean_field_marginals]
@@ -349,6 +357,7 @@ def run_factorial_pymdp_inference(
                     ),
                 )
                 vfe[idx] = float(np.asarray(info["vfe"]).reshape(-1)[-1])
+                vfe_measured[idx] = True
                 state_validation_steps += 1
             else:
                 vfe[idx] = losses[idx]
@@ -371,21 +380,24 @@ def run_factorial_pymdp_inference(
         "factorial_pymdp_inference_rows": float(n_steps),
         "factorial_pymdp_state_validation_steps": float(state_validation_steps),
         "factorial_pymdp_policy_evaluation_steps": float(policy_evaluation_steps),
+        "factorial_pymdp_vfe_evaluation_steps": float(vfe_measured.sum()),
+        "factorial_pymdp_vfe_proxy_steps": float((~vfe_measured).sum()),
         "factorial_pymdp_state_transition_prior_steps": float(
             n_steps - policy_evaluation_steps
         ),
         "factorial_pymdp_mean_predictive_loss": float(np.mean(losses)),
         "factorial_pymdp_mean_posterior_entropy": float(np.mean(entropies)),
         "factorial_pymdp_final_posterior_entropy": float(entropies[-1]),
-        "factorial_pymdp_mean_policy_entropy": float(
-            np.mean([_entropy(row) for row in policy_posterior])
-        ),
-        "factorial_pymdp_mean_vfe": float(np.mean(vfe)),
+        "factorial_pymdp_mean_vfe": float(np.mean(vfe[vfe_measured])),
         "factorial_pymdp_matched_prior_max_abs_delta": float(matched_delta),
         "factorial_pymdp_mean_field_exact_gap": float(mean_field_exact_gap),
         "factorial_pymdp_total_runtime_s": float(total_runtime),
         "factorial_pymdp_median_step_runtime_ms": float(np.median(runtimes)),
     } | mode_metrics
+    if policy_evaluation_steps:
+        metrics["factorial_pymdp_mean_policy_entropy"] = float(
+            np.mean([_entropy(row) for row in policy_posterior])
+        )
     return FactorialInferenceResult(
         factor_posteriors=posterior_by_factor,
         predictive_loss=losses,
@@ -427,13 +439,11 @@ def run_and_write_factorial_analysis(
         sequence, config.inference.model.smoothing, config.inference.model.controls
     )
     stronger = _stronger_baseline_metrics(sequence)
-    metrics = (
-        result.metrics
-        | baseline
-        | stronger
-        | _gain_metrics(result.metrics, single_metrics)
-    )
-    gate = _performance_gate(metrics, single_metrics)
+    # A factorial report adds cell delta and return flag. Single-factor
+    # joint losses and standalone cell losses have no matched comparator
+    # for this report, even when the observation counts coincide.
+    metrics = result.metrics | baseline | stronger
+    gate = "pymdp_baseline_unavailable"
     payload = {
         "schema": FACTORIAL_PYMDP_SCHEMA,
         "status": "completed",
@@ -442,6 +452,7 @@ def run_and_write_factorial_analysis(
         "hidden_factors": list(model.factor_names),
         "factor_sizes": list(model.factor_sizes),
         "observation_modalities": list(model.observation_names),
+        "single_factor_observation_modalities": list(config.inference.model.modalities),
         "A_dependencies": [list(item) for item in model.A_dependencies],
         "B_dependencies": [list(item) for item in model.B_dependencies],
         "movement_mode_names": list(model.latent_modes.movement_names),
@@ -451,11 +462,18 @@ def run_and_write_factorial_analysis(
         "policy_evaluation_steps": int(
             metrics["factorial_pymdp_policy_evaluation_steps"]
         ),
+        "prediction_target": _report_target(model.observation_names),
+        "n_scored_steps": len(observations),
+        "scoring_scope": "all reports including each traveller's first",
         "performance_gate": gate,
-        "best_model": _best_model_name(metrics),
+        "comparison_status": "no_matched_factorial_target",
+        "best_model": "unavailable",
+        "best_cell_baseline": _best_model_name(stronger),
         "metrics": metrics,
         "tensor_summary": tensor_summary(model),
-        "model_rows": _model_rows(metrics, single_metrics, gate),
+        "model_rows": _model_rows(
+            metrics, single_metrics, gate, config.inference.model.modalities
+        ),
         "caveat": _factorial_caveat(policy_mode),
     }
     output = Path(out_path)
@@ -857,6 +875,7 @@ def _stronger_baseline_metrics(sequence: ObservationSequence) -> dict[str, float
 def _gain_metrics(
     metrics: dict[str, float], single_metrics: dict[str, Any]
 ) -> dict[str, float]:
+    """Compute gains only for inputs already matched on target and rows."""
     pymdp_loss = single_metrics.get("pymdp_mean_predictive_loss")
     reference_loss = single_metrics.get("mean_predictive_loss")
     result: dict[str, float] = {}
@@ -872,6 +891,7 @@ def _gain_metrics(
 
 
 def _performance_gate(metrics: dict[str, float], single_metrics: dict[str, Any]) -> str:
+    """Apply the margin only to a matched single-factor comparator."""
     pymdp_loss = single_metrics.get("pymdp_mean_predictive_loss")
     if not isinstance(pymdp_loss, int | float):
         return "pymdp_baseline_unavailable"
@@ -881,22 +901,53 @@ def _performance_gate(metrics: dict[str, float], single_metrics: dict[str, Any])
 
 
 def _best_model_name(metrics: dict[str, float]) -> str:
+    """Find the minimum within one set of same-target losses."""
     losses = {
-        "factorial_pymdp": metrics["factorial_pymdp_mean_predictive_loss"],
-        "switching_hmm": metrics["switching_hmm_mean_predictive_loss"],
-        "particle_state_space": metrics["particle_state_space_mean_predictive_loss"],
-        "persistence": metrics["persistence_mean_predictive_loss"],
+        key.removesuffix("_mean_predictive_loss"): value
+        for key, value in metrics.items()
+        if key.endswith("_mean_predictive_loss")
     }
     return min(losses, key=losses.get)
 
 
+def _report_target(modalities: tuple[str, ...]) -> str:
+    if len(modalities) == 1:
+        return modalities[0]
+    return f"joint report ({len(modalities)} modalities)"
+
+
+def factorial_diagnostics(metrics: dict[str, float]) -> str:
+    """Describe only evaluated diagnostics, including sparse validation."""
+    fields = (
+        "inference_rows",
+        "vfe_evaluation_steps",
+        "vfe_proxy_steps",
+        "policy_evaluation_steps",
+    )
+    counts = [metrics.get(f"factorial_pymdp_{key}") for key in fields]
+    if not all(isinstance(value, int | float) for value in counts):
+        return "Factor posteriors. Evaluation counts unavailable."
+    total, measured, proxy, policy = map(int, counts)
+    return (
+        f"Factor posteriors on {total} reports. VFE measured on {measured}, "
+        f"predictive loss substituted on {proxy}. Policy and EFE evaluated on {policy}."
+    )
+
+
 def _model_rows(
-    metrics: dict[str, float], single_metrics: dict[str, Any], gate: str
+    metrics: dict[str, float],
+    single_metrics: dict[str, Any],
+    gate: str,
+    single_modalities: tuple[str, ...],
 ) -> list[dict[str, object]]:
+    total = int(metrics["factorial_pymdp_inference_rows"])
+    joint_target = _report_target(single_modalities)
     rows = [
         {
             "model": "reference_filter",
             "implemented": True,
+            "prediction_target": joint_target,
+            "n_scored_steps": single_metrics.get("n_observations"),
             "mean_predictive_loss": _maybe_number(
                 single_metrics.get("mean_predictive_loss")
             ),
@@ -905,6 +956,8 @@ def _model_rows(
         {
             "model": "single_factor_pymdp",
             "implemented": "pymdp_mean_predictive_loss" in single_metrics,
+            "prediction_target": joint_target,
+            "n_scored_steps": single_metrics.get("pymdp_inference_rows"),
             "mean_predictive_loss": _maybe_number(
                 single_metrics.get("pymdp_mean_predictive_loss")
             ),
@@ -913,30 +966,38 @@ def _model_rows(
         {
             "model": "factorial_pymdp",
             "implemented": True,
+            "prediction_target": _report_target(FACTORIAL_OBSERVATIONS),
+            "n_scored_steps": total,
             "mean_predictive_loss": metrics["factorial_pymdp_mean_predictive_loss"],
             "mean_posterior_entropy": metrics["factorial_pymdp_mean_posterior_entropy"],
             "performance_gate": gate,
-            "interpretability_surface": "cell, movement-mode, cognitive-proxy posteriors plus VFE/EFE",
+            "interpretability_surface": factorial_diagnostics(metrics),
         },
         {
             "model": "switching_hmm",
             "implemented": True,
+            "prediction_target": "spatial cell",
+            "n_scored_steps": total,
             "mean_predictive_loss": metrics["switching_hmm_mean_predictive_loss"],
-            "interpretability_surface": "online transition regime baseline",
+            "interpretability_surface": "Online Markov transition counts",
         },
         {
             "model": "particle_state_space",
             "implemented": True,
+            "prediction_target": "spatial cell",
+            "n_scored_steps": total,
             "mean_predictive_loss": metrics[
                 "particle_state_space_mean_predictive_loss"
             ],
-            "interpretability_surface": "transparent persistence/Markov mixture state-space baseline",
+            "interpretability_surface": "Fixed mixture of persistence and Markov probabilities",
         },
         {
-            "model": "neural_sequence",
-            "implemented": False,
-            "status": "blocked_until_explicit_prequential_training_gate",
-            "interpretability_surface": "future comparator only",
+            "model": "persistence",
+            "implemented": True,
+            "prediction_target": "spatial cell",
+            "n_scored_steps": total,
+            "mean_predictive_loss": metrics["persistence_mean_predictive_loss"],
+            "interpretability_surface": "Previous cell with a base-rate fallback on first reports",
         },
     ]
     return rows
@@ -944,16 +1005,17 @@ def _model_rows(
 
 def _factorial_caveat(policy_mode: str) -> str:
     base = (
-        "Factorial active inference adds interpretable synthetic latent-mode diagnostics. "
-        "It is not evidence of real cognition, intent, or state-of-the-art predictive performance unless the gate clears."
+        "Synthetic latent-mode diagnostics only. The factorial target includes cell delta and return flag "
+        "in addition to the standard report. The cell baselines use full-sample base rates "
+        "for first reports. Their minimum applies only to those cell baselines. No matched single-factor "
+        "loss is available for a factorial performance gate or an overall ranking."
     )
     if policy_mode == STATE_TRANSITION_POLICY_MODE:
         return (
             base
             + " Expanded-sample runs score every row with the independent mean-field solver and declared transition "
-            "tensors, validate real pymdp state inference on deterministic sentinel rows, and reserve exhaustive "
-            "factorial policy/EFE enumeration for the small-sample oracle because the promoted factorial claim is a "
-            "latent-state diagnostic."
+            "tensors. Only sentinel rows have measured pymdp VFE and contribute to its mean. Other trace slots "
+            "contain predictive loss. No policies or expected free energies were evaluated."
         )
     return base
 

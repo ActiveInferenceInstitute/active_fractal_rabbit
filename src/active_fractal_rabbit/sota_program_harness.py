@@ -17,7 +17,7 @@ loss, identifies the STRONGEST FAIR baseline (the lowest-loss candidate that is 
 candidate), and computes the traveller-CLUSTERED bootstrap CI on the loss DIFFERENCE between
 the AIF candidate and that strongest fair baseline. A win is recorded only when the AIF
 candidate has the lower mean loss AND the clustered CI on the difference separates from zero
-(entirely below zero, i.e. ``a_wins_clustered`` with ``a = strongest fair baseline``).
+(entirely above zero, i.e. ``b_wins_clustered`` with ``a = strongest fair baseline``).
 
 The CLAIM GATE clears ONLY if the AIF candidate beats the strongest fair baseline on EVERY
 canonical lane with the clustered CI separated from zero on every lane and no leakage.
@@ -247,7 +247,7 @@ def score_lane(
     (the oracle is never a candidate here, so it cannot be selected). The clustered CI is on
     ``loss(strongest_fair) - loss(aif)`` (positive => AIF better); the AIF candidate is judged
     to beat the strongest fair baseline only when it has the lower mean loss AND the CI is
-    entirely on the AIF-better side of zero (``a_wins_clustered`` with ``a = strongest_fair``).
+    entirely on the AIF-better side of zero (``b_wins_clustered`` with ``a = strongest_fair``).
     """
 
     aif_fit = fit_aif_candidate(dataset)
@@ -760,15 +760,20 @@ def _csv_cell(value: object) -> str:
     return text
 
 
+def leaderboard_csv_bytes(rows: list[dict[str, object]], columns: list[str]) -> bytes:
+    """Use the same column order and displayed precision for writing and replay."""
+    lines = [",".join(columns)]
+    for row in rows:
+        lines.append(",".join(_csv_cell(row[column]) for column in columns))
+    return ("\n".join(lines) + "\n").encode("utf-8")
+
+
 def write_leaderboard_csv(gate: GateResult, path: Path) -> Path:
     """Write the flat per-(candidate, lane) leaderboard to ``path`` as CSV."""
 
     rows = leaderboard_rows(gate)
-    lines = [",".join(SOTA_PROGRAM_LEADERBOARD_HEADER)]
-    for r in rows:
-        lines.append(",".join(_csv_cell(r[h]) for h in SOTA_PROGRAM_LEADERBOARD_HEADER))
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    path.write_bytes(leaderboard_csv_bytes(rows, SOTA_PROGRAM_LEADERBOARD_HEADER))
     return path
 
 
@@ -783,9 +788,9 @@ def robustness_diagnostic_payload(gate: GateResult) -> dict[str, object]:
             "n_travellers": lr.n_travellers,
             "n_holdout_travellers": lr.n_holdout_travellers,
             "aif_candidate": lr.aif_name,
-            "aif_loss": round(lr.aif_loss, 6),
+            "aif_loss": lr.aif_loss,
             "strongest_fair_baseline": lr.strongest_fair_name,
-            "strongest_fair_loss": round(lr.strongest_fair_loss, 6),
+            "strongest_fair_loss": lr.strongest_fair_loss,
             "mean_difference_nats_fair_minus_aif": lr.mean_difference_nats,
             "clustered_ci_low": lr.clustered_ci_low,
             "clustered_ci_high": lr.clustered_ci_high,
@@ -807,6 +812,7 @@ def robustness_diagnostic_payload(gate: GateResult) -> dict[str, object]:
     ]
     return {
         "schema": SOTA_PROGRAM_ROBUSTNESS_DIAGNOSTICS_SCHEMA,
+        "comparison_precision": "producer",
         "status": "diagnostic_stressors_scored",
         "gate_clears": gate.gate_clears,
         "claim_gate_reasons": gate.reasons,
@@ -869,20 +875,20 @@ def gate_payload(gate: GateResult) -> dict[str, object]:
             "aif_gamma": lr.aif_gamma,
             "aif_boost": lr.aif_boost,
             "aif_candidate": lr.aif_name,
-            "aif_loss": round(lr.aif_loss, 6),
+            "aif_loss": lr.aif_loss,
             "strongest_fair_baseline": lr.strongest_fair_name,
-            "strongest_fair_loss": round(lr.strongest_fair_loss, 6),
-            "mean_difference_nats_fair_minus_aif": round(lr.mean_difference_nats, 6),
-            "clustered_ci_low": round(lr.clustered_ci_low, 6),
-            "clustered_ci_high": round(lr.clustered_ci_high, 6),
-            "one_sided_p": round(lr.one_sided_p, 6),
+            "strongest_fair_loss": lr.strongest_fair_loss,
+            "mean_difference_nats_fair_minus_aif": lr.mean_difference_nats,
+            "clustered_ci_low": lr.clustered_ci_low,
+            "clustered_ci_high": lr.clustered_ci_high,
+            "one_sided_p": float(lr.one_sided_p),
             "aif_beats_strongest_fair": lr.aif_beats_strongest_fair,
             "leakage_floor_ok": lr.leakage_floor_ok,
             "candidate_rows": [
                 {
                     "candidate": name,
                     "family": _candidate_family(name),
-                    "mean_loss": round(float(scored.pooled_mean_loss), 6),
+                    "mean_loss": float(scored.pooled_mean_loss),
                     "loss_ci_low": _round_or_empty(scored.loss_ci_low),
                     "loss_ci_high": _round_or_empty(scored.loss_ci_high),
                     "brier_score": round(float(scored.brier_score), 6),
@@ -910,6 +916,7 @@ def gate_payload(gate: GateResult) -> dict[str, object]:
     ]
     return {
         "schema": gate.schema,
+        "comparison_precision": "producer",
         "status": gate.status,
         "gate_clears": gate.gate_clears,
         "aif_candidate": gate.aif_candidate_name,
@@ -1079,6 +1086,7 @@ __all__ = [
     "emission_matrix",
     "evaluate_gate",
     "gate_payload",
+    "leaderboard_csv_bytes",
     "leaderboard_rows",
     "robustness_diagnostic_payload",
     "run_and_write",

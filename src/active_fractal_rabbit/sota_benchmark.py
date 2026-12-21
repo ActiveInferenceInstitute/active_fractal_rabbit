@@ -58,11 +58,31 @@ REQUIRED_BASELINE_FAMILIES: dict[str, str] = {
 MIN_WIN_MARGIN_NATS = 0.02
 
 
+DEFAULT_HOLDOUT_FRACTION = 0.4
+DEFAULT_SPLIT_SEED = 20260616
+
+
+def _locked_holdout_size(total: int, fraction: float) -> int:
+    """Keep at least one held-out traveller and one training traveller."""
+    return min(total - 1, max(1, round(fraction * total)))
+
+
+def _locked_holdout_ids(
+    unique: np.ndarray, holdout_fraction: float, seed: int
+) -> set[int]:
+    """Draw from sorted unique traveller IDs, leaving the input untouched."""
+    rng = np.random.default_rng(seed)
+    shuffled = unique.copy()
+    rng.shuffle(shuffled)
+    n_holdout = _locked_holdout_size(unique.size, holdout_fraction)
+    return {int(t) for t in shuffled[:n_holdout]}
+
+
 def lock_traveller_split(
     sequence: ObservationSequence,
     *,
-    holdout_fraction: float = 0.4,
-    seed: int = 20260616,
+    holdout_fraction: float = DEFAULT_HOLDOUT_FRACTION,
+    seed: int = DEFAULT_SPLIT_SEED,
 ) -> dict[str, object]:
     """Partition travellers disjointly into train and holdout (no identity leak).
 
@@ -77,12 +97,7 @@ def lock_traveller_split(
     unique = np.unique(travellers)
     if unique.size < 2:
         raise ValueError("locked split needs at least two distinct travellers")
-    rng = np.random.default_rng(seed)
-    shuffled = unique.copy()
-    rng.shuffle(shuffled)
-    n_holdout = max(1, round(holdout_fraction * unique.size))
-    n_holdout = min(n_holdout, unique.size - 1)  # keep at least one train traveller
-    holdout_ids = {int(t) for t in shuffled[:n_holdout]}
+    holdout_ids = _locked_holdout_ids(unique, holdout_fraction, seed)
     is_holdout = np.array([int(t) in holdout_ids for t in travellers], dtype=bool)
     return {
         "seed": int(seed),
@@ -621,6 +636,7 @@ def run_and_write_sota_benchmark(
     """Run the SOTA benchmark for ``config_path`` and write the four artifacts."""
 
     from .config import load_config
+    from .fractalrabbit import waypoint_sha256
     from .observation_sources import load_observation_sequence
 
     config = load_config(config_path)
@@ -632,9 +648,9 @@ def run_and_write_sota_benchmark(
     # Minimization and integrity verdicts come from their own artifacts when present.
     # Sibling minimization/integrity artifacts live in the same runs directory.
     runs = Path(out_dir)
-    minimization_ok = _minimization_ok(runs / "efe_location_frontier.json")
-    integrity_ok = _integrity_ok(runs / "poisoning_robustness.json")
-    full_stream = _full_stream_rows_from_artifacts(runs)
+    minimization_ok, integrity_ok, full_stream = _lane_diagnostics(
+        runs, lane, observations_sha256=waypoint_sha256(sequence.observations)
+    )
 
     payload = run_sota_benchmark(
         sequence,
@@ -748,21 +764,48 @@ def _minimization_ok(path: Path) -> bool | None:
     return bool(float(share) >= 0.5 and float(residual) <= 0.5)
 
 
-def _integrity_ok(path: Path) -> bool | None:
-    """Integrity diagnostics pass when the poisoning monitor detects gross and
-    moderate stream tampering (defensive self-monitoring works)."""
+def _integrity_ok(
+    path: Path, *, lane: str | None = None, observations_sha256: str | None = None
+) -> bool | None:
+    """Require both paired protocols and controls, with validated seed ranges."""
+    from .artifact_checks import _unique_object
+    from .integrity_checks import validate_integrity
 
-    data = _load_json(path)
-    if data is None:
+    if path.is_symlink() or not path.is_file():
         return None
-    gross = data.get("gross_poisoning_detected")
-    moderate = data.get("moderate_poisoning_detected")
-    if not isinstance(gross, bool) or not isinstance(moderate, bool):
+    try:
+        data = json.loads(path.read_bytes(), object_pairs_hook=_unique_object)
+        validate_integrity(data, lane=lane, observations_sha256=observations_sha256)
+        return data["combined_integrity_gate_passed"]
+    except (
+        OSError,
+        ValueError,
+        KeyError,
+        TypeError,
+        IndexError,
+        AttributeError,
+        ArithmeticError,
+    ):
         return None
-    return bool(gross and moderate)
 
 
-def _full_stream_rows_from_artifacts(runs: Path) -> list[dict[str, object]]:
+def _lane_diagnostics(runs: Path, lane: str, *, observations_sha256: str | None = None):
+    """Missing simulator evidence must never silently resolve to fixture files."""
+    suffix = {"fixture": "", "external": "_external"}[lane]
+    return (
+        _minimization_ok(runs / f"efe_location_frontier{suffix}.json"),
+        _integrity_ok(
+            runs / f"poisoning_robustness{suffix}.json",
+            lane=lane,
+            observations_sha256=observations_sha256,
+        ),
+        _full_stream_rows_from_artifacts(runs, suffix=suffix),
+    )
+
+
+def _full_stream_rows_from_artifacts(
+    runs: Path, *, suffix: str = ""
+) -> list[dict[str, object]]:
     """Collect heavier candidate losses already produced by other analyses."""
 
     rows: list[dict[str, object]] = []
@@ -795,7 +838,7 @@ def _full_stream_rows_from_artifacts(runs: Path) -> list[dict[str, object]]:
         ),
     ]
     for model, family, fname, loss_key in sources:
-        data = _load_json(runs / fname)
+        data = _load_json(runs / f"{Path(fname).stem}{suffix}.json")
         if data is None:
             continue
         loss = data.get(loss_key)

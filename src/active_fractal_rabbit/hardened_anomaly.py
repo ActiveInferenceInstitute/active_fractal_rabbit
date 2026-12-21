@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from fractions import Fraction
 import json
 from pathlib import Path
 
@@ -16,18 +17,29 @@ from .pomdp import build_pomdp
 def markov_surprise_baseline(
     cells: np.ndarray, is_first_observation: np.ndarray, n_states: int, smoothing: float
 ) -> np.ndarray:
-    """Online one-step Markov surprise baseline, excluding traveller boundaries."""
+    """Score each within-traveller transition before adding it to the history.
 
+    Count in integer units of the configured decimal prior's denominator.
+    Equal conditional probabilities then round identically at division,
+    independent of cell order and of the number of previous departures.
+    """
+
+    if not np.isfinite(smoothing) or smoothing <= 0:
+        raise ValueError("smoothing must be finite and positive")
     cells = np.asarray(cells, dtype=int)
     first = np.asarray(is_first_observation, dtype=bool)
-    counts = np.full((n_states, n_states), smoothing, dtype=float)
+    prior, unit = Fraction(str(smoothing)).as_integer_ratio()
+    counts = [[prior] * n_states for _ in range(n_states)]
+    totals = [int(n_states) * prior] * n_states
     scores = np.zeros(cells.shape[0], dtype=float)
     for idx in range(1, cells.shape[0]):
         if first[idx]:
             continue
-        probs = counts[:, cells[idx - 1]] / counts[:, cells[idx - 1]].sum()
-        scores[idx] = -np.log(max(float(probs[cells[idx]]), 1e-12))
-        counts[cells[idx], cells[idx - 1]] += 1.0
+        source, target = cells[idx - 1], cells[idx]
+        probability = counts[source][target] / totals[source]
+        scores[idx] = -np.log(max(probability, 1e-12))
+        counts[source][target] += unit
+        totals[source] += unit
     return scores
 
 
@@ -197,14 +209,19 @@ def run_and_write_hardened_anomaly(config_path, observations_path, out_path):
     payload = {
         "schema": HARDENED_ANOMALY_SCHEMA,
         "source": str(obs),
+        "source_label": "the fixture"
+        if config.fractalrabbit.fixture_csv
+        and obs.resolve() == Path(config.fractalrabbit.fixture_csv).resolve()
+        else "the supplied simulation",
         **run_hardened_anomaly_analysis(
             sequence, smoothing=config.inference.smoothing, seed=config.seed
         ),
         "caveat": (
-            "VFE surprise is compared with an online Markov-surprise baseline, subtle anomaly "
-            "classes, aggregate timing-manipulation and adversarial-missingness proxy diagnostics, "
-            "and an operating-point threshold. Synthetic defensive software evidence only; no "
-            "operational/evasion procedure or real-mobility claim is emitted."
+            "A reference fitted on the full clean stream is compared with an online cell-only "
+            "Markov predictor. speed_regime_shift substitutes random cells and preferred_set_drift "
+            "substitutes rare cells. Both retain clean speed. timing_manipulation changes time, "
+            "speed and burst. adversarial_missingness_proxy carries cells forward and zeros "
+            "speed and burst without dropping reports. Synthetic defensive software evidence only."
         ),
     }
     out = Path(out_path)

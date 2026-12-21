@@ -9,9 +9,20 @@ archived at Zenodo under [10.5281/zenodo.21330636](https://doi.org/10.5281/zenod
 
 ## Documentation
 
-Full, category-organized documentation lives in [`docs/`](docs/README.md) — start at the
-[documentation hub](docs/README.md); the flat file list is
-[`docs/documentation-index.md`](docs/documentation-index.md).
+How much can a filter infer between sparse reports? This project turns synthetic waypoints into a repeatable experiment. Inspect the posterior at one report, compare forecasting assumptions, then test predictors on new travellers. Every lane is synthetic.
+
+| Start with a question | Entry point | Evidence |
+| --- | --- | --- |
+| What can a filter infer with location hidden? | [Offline explorer](docs/guides/explorer.md) | Replay and cell probabilities for each report |
+| When does a factor approximation change a decision? | [Joint forecasts](docs/methods/joint-forecast.md) | Control costs, tie points, disagreement intervals and bounds |
+| Can coarse spatial memory help? | [Region memory](docs/methods/region-memory.md) | Held-out prediction, paired intervals and independent repeats |
+| How do I rebuild a study? | [Study execution](docs/guides/study-execution.md) | Preview, stage timings, inputs and completion records |
+| Which findings hold up in a completed run? | [Study review](docs/guides/study-review.md) | Adjusted comparisons, corruption checks, privacy repeats and prediction targets |
+| How are plots produced and checked? | [Figure pipeline](docs/architecture/figure-pipeline.md) | Renderer families, registry, publication and audit trail |
+
+The [quickstart](docs/guides/quickstart.md) covers a first run. The
+[documentation hub](docs/README.md) groups the methods, architecture and
+publication guides. The [file index](docs/documentation-index.md) lists individual pages.
 
 ## Table of contents
 
@@ -23,22 +34,26 @@ Full, category-organized documentation lives in [`docs/`](docs/README.md) — st
 - [Synthetic-only evidence](#synthetic-only-evidence-blocks-real-trace-claims)
 - [InstituteOS sidecar](#instituteos-sidecar)
 
-Active FractalRabbit is a closed-loop research scaffold for active-inference
-analysis of synthetic sporadic waypoint data. It keeps the external simulator
-boundary explicit: FractalRabbit is pinned to commit
-`9933449c4f4fe1b26b6ac7bfdeeac76583085df5`, fetched/built into `.cache/`, and
-not committed into this repository. The external lane runs the real
-stochastic simulator end to end (JDK 21 + Maven, resolved automatically), and
-the inference layer runs the real pinned `pymdp` JAX agent alongside the
-transparent reference filter, with matched-prior agreement validated at every
-step.
+### What a run measures
 
 The default config uses the checked 2,400-row
-`data/fixtures/fractalrabbit_sample_large.csv` fixture so the Python pipeline,
-manuscript variables, figures, audits, and tests run without Java or Maven. The
-smaller `data/fixtures/fractalrabbit_sample.csv` fixture remains the regression
-and parser-contract surface. Use `configs/fractalrabbit_external.yaml` for real
-pinned simulator runs.
+`data/fixtures/fractalrabbit_sample_large.csv` fixture. The smaller
+`data/fixtures/fractalrabbit_sample.csv` fixture remains the regression
+and parser-contract surface. The optional external lane builds FractalRabbit
+at commit `9933449c4f4fe1b26b6ac7bfdeeac76583085df5` in `.cache/` with
+JDK 21 and Maven. Its stochastic trajectories are also synthetic.
+
+The transparent reference filter estimates the initial distribution from
+included trajectory starts. With the default uniform preferences, entropy
+plus divergence is constant across controls. The first declared control
+breaks the tie. The reference and fixed-continuation filters consequently
+agree. Earlier results that attributed control switches to this uniform
+proxy were sensitive to rounding. See the [derivation](docs/methods/inference-models.md).
+Direct reconstruction, held-out forecasting and action comparisons answer
+different questions. The optional `pymdp` comparison uses matched priors.
+
+<details>
+<summary>Analysis and publication artifacts</summary>
 
 The current scaffold emits:
 
@@ -70,6 +85,8 @@ The current scaffold emits:
   render-freshness proof and checksummed release manifest covering the final PDF
   and combined HTML.
 
+</details>
+
 ## Citation and License Bound the Release
 
 Original project code is licensed under MIT in `LICENSE`. Project-authored
@@ -92,18 +109,69 @@ specific code and manuscript deposited with that DOI.
 
 ## Quick Start Runs the Fixture-First Lane
 
+Use Python 3.14 and uv 0.13.7 from the repository root. Start with a
+portable explorer. No external simulator or manuscript renderer is needed.
+
 ```bash
-uv sync --extra dev
-uv run python scripts/00_preflight.py
-uv run python scripts/02_run_pipeline.py --config configs/default.yaml
-uv run python scripts/03_run_sweep.py --config configs/sweep.yaml
-uv run python scripts/05_run_negative_controls.py --config configs/default.yaml
-uv run python scripts/08_run_sparsity_analysis.py --config configs/default.yaml
-uv run python scripts/04_generate_figures.py --run output/runs/default
-uv run python scripts/z_generate_manuscript_variables.py
-uv run python scripts/11_check_manuscript_variable_provenance.py
-uv run python scripts/07_run_full_study.py --lane both   # one-command full study
-./run.sh test-full
+uv sync --frozen --extra dev
+uv run --frozen python scripts/31_explore.py
+uv run --frozen python scripts/31_explore.py --verify-only
+```
+
+Open `output/runs/explorer/index.html`. In **Belief replay**, switch
+location between visible and withheld at the same report. In **Forecast
+disagreement**, change the logit. In **Model comparison**, switch the
+synthetic process before drawing a conclusion. For the complete roster
+and fresh simulation repeats, see the [explorer guide](docs/guides/explorer.md).
+
+### Run the analysis
+
+Choose one path. The first command produces a single reference run with
+configured engine comparisons. The next two preview and execute the
+entire fixture workflow, including the single run and downstream analyses.
+Use a separate checkout to preserve earlier outputs.
+
+```bash
+uv run --frozen python scripts/02_run_pipeline.py --config configs/default.yaml
+```
+
+```bash
+uv run --frozen python scripts/07_run_full_study.py --lane fixture --dry-run
+uv run --frozen python scripts/07_run_full_study.py --lane fixture
+```
+
+Read the study report printed by the runner. For a complete rebuild with
+the pinned Java simulator, use `--lane both` in a suitable environment.
+The [study guide](docs/guides/study-execution.md) explains prerequisites,
+single-writer output ownership, failure records and optional stages.
+For an [offline simulator build](docs/guides/study-review.md#run-the-pinned-simulator-offline),
+`AFR_OFFLINE=1` requires cached pinned source, JDK 21, Maven and its local
+dependencies. Each build produces a fresh JAR.
+
+### Review a completed study
+
+After a fixture or combined study, inspect its decisions locally. The
+[explorer](docs/guides/explorer.md) runs its own experiments. The
+[study review](docs/guides/study-review.md) reads six study files without
+refitting the models.
+
+```bash
+uv run --frozen python scripts/32_review_study.py
+uv run --frozen python scripts/32_review_study.py --verify-only
+```
+
+Open `output/review/study.html`. Select a comparison to see its interval
+and adjusted decision, then compare the two training protocols in
+**Integrity**. Verification checks the whole page against the current
+inputs and reader. Use a new `--output` filename to preserve earlier reviews.
+
+### Render and verify a publication package
+
+After generating the required analysis inputs, use the sibling template
+checkout and its project slot. The publication finalizer checks generated
+evidence and the freshness of the rendered outputs.
+
+```bash
 export TEMPLATE_REPO_ROOT=/path/to/template
 uv run python scripts/z_generate_manuscript_variables.py
 cd "$TEMPLATE_REPO_ROOT"

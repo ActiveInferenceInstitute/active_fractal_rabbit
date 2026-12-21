@@ -1,31 +1,12 @@
-"""The principled-inference path: a fair, oracle-stripped comparison of predictors
-that must INFER the latent cell, with a leakage-guarded decomposition.
+"""Separate the contributions of observation uncertainty, memory and return priors.
 
-The transparent SOTA baselines lead on raw next-cell loss only because they are
-handed the true previous cell as an oracle. This module asks the honest question a
-deployed system actually faces -- *given the emission, how much does principled
-inference of the latent cell help?* -- with predictors that share the locked split
-AND the transition source (all learn the transition from the same true observed
-cells; the handicap is purely at PREDICTION time), differing only in how they form
-the previous-cell estimate they predict from:
-
-* ``oracle``  -- the true previous cell (the leaderboard predictor; the cheat).
-* ``hard``    -- the argmax of the emission posterior P(cell | obs) (point estimate).
-* ``soft``    -- the full emission posterior, marginalized through the transition
-                 (single-step Bayesian inference, no memory).
-* ``soft+boost`` -- the soft predictor plus a per-traveller visited-cell prior: the
-                 strongest FAIR non-recursive competitor.
-* ``aif``     -- the recursive active-inference belief (soft inference + temporal
-                 accumulation across the stream).
-
-Honest findings this supports (and the overclaims it does NOT): soft marginalization
-is the dominant inference gain over a hard point estimate; recursive temporal belief
-adds a further but smaller gain at a matched feature set; a return-boosted soft Markov
-is a strong fair competitor that beats the boost-free recursive filter, so the filter
-is "best" only once both carry the visited-cell feature; and none of these beat the
-oracle-fed baseline, so this is a fair-comparison result, never a SOTA or operational
-claim. The transition source is held identical across predictors (a leakage guard),
-so the decomposition attributes gains to inference, not to a hidden data advantage.
+Predictors share a locked traveller split and the true observed cells used for
+transition fitting. The oracle sees the previous cell at prediction time.
+The hard and soft baselines use the mode or the full emission posterior.
+The recursive filter uses a fitted initial prior and carries a belief between reports. Matched comparisons
+apply the same visited-cell prior to both methods. Direction and magnitude
+are measured anew for each run. The smoothing sweep changes both emissions
+and transitions while preserving the observations.
 """
 
 from __future__ import annotations
@@ -41,6 +22,13 @@ from .aif_sweep import score_pomdp_on_locked_split
 from .pomdp import soft_emission_posterior
 from .sota_benchmark import _bootstrap_loss_ci, lock_traveller_split
 from .types import ObservationSequence
+from .external_realizations import (
+    ExternalGeneration,
+    required_external_realization_ids,
+    verified_source,
+    fixture_digests,
+)
+from .fractalrabbit import file_sha256, waypoint_sha256
 
 FAIR_INFERENCE_SCHEMA = "active-fractal-rabbit-fair-inference-v1"
 FAIR_EXTERNAL_REALIZATIONS_SCHEMA = (
@@ -183,9 +171,9 @@ def fair_inference_ladder(
     return_boost_beats = soft_boost[1][1] < aif[1][0]
     aif_matched_win = aif_boost[1][1] < soft_boost[1][0]
     recursion_sentence = (
-        "recursive temporal belief adds a further measured gain"
+        "the recursive filter with a fitted initial prior has a lower measured loss"
         if recursion_gain > 0
-        else "recursive temporal belief does not add a gain on this regenerated fixture"
+        else "the recursive filter with a fitted initial prior does not add a gain on this fixture"
     )
     soft_sentence = (
         "soft Bayesian marginalization is the dominant inference gain over a hard point estimate"
@@ -209,6 +197,11 @@ def fair_inference_ladder(
         "transition_source": "true_observed_cells_shared_by_all_predictors",
         "losses": {k: v[0] for k, v in rows.items()},
         "ci": {k: list(v[1]) for k, v in rows.items()},
+        "ci_scope": "Descriptive step bootstrap only. Steps from the same traveller are dependent.",
+        "contrast_scope": (
+            "The soft Markov predictor normalizes the likelihood alone. The recursive "
+            "filter also uses a fitted initial prior, so the contrast changes both."
+        ),
         "decomposition_nats": {
             "soft_marginalization_gain": soft_gain,
             "recursive_belief_gain": recursion_gain,
@@ -239,13 +232,17 @@ def emission_noise_sweep(
     holdout_fraction: float = 0.4,
     seed: int = 20260616,
 ) -> dict[str, object]:
-    """Trace inference losses as the emission channel gets noisier (more smoothing =>
-    a more diffuse P(cell|obs)). Reports the soft and AIF losses and the AIF-over-soft
-    gap at each level. The advantage stays positive across the range, but its magnitude
-    and the location of any interior peak are seed-sensitive on this tiny fixture and
-    are NOT asserted as structural -- see the small-sample caveat in the manuscript.
-    """
+    """Compare regularization settings on exactly the same observed cells.
 
+    The public name and JSON keys retain their original spelling. Smoothing
+    changes the fitted emission and transition counts together. This sweep
+    does not flip observations or isolate an emission-only effect.
+    """
+    if not smoothing_levels or any(
+        not np.isfinite(s) or s <= 0 for s in smoothing_levels
+    ):
+        raise ValueError("smoothing levels must be finite and positive")
+    smoothing_levels = tuple(sorted(set(smoothing_levels)))
     points = []
     for sm in smoothing_levels:
         loss = fair_inference_ladder(
@@ -265,9 +262,9 @@ def emission_noise_sweep(
     return {
         "schema": FAIR_INFERENCE_SCHEMA,
         "points": points,
-        # Against the FAIR matched-source soft comparator, recursion's gain is small or
-        # negative when observations are clean and grows as the channel gets noisier:
-        # recursive temporal belief earns its keep specifically under observation noise.
+        "sweep_axis": "model_smoothing",
+        "observations_perturbed": False,
+        "interpretation": "The same smoothing parameter regularizes emissions and transitions at fixed observed cells.",
         "recursion_advantage_grows_with_noise": bool(advantages[-1] > advantages[0]),
         "recursion_negative_at_lowest_noise": bool(advantages[0] < 0),
         "advantage_range_nats": [float(min(advantages)), float(max(advantages))],
@@ -449,17 +446,17 @@ def fair_sota_robustness(
             "this is a directional, hypothesis-generating result"
         ),
         "claim_status": "provisional_single_vendor_directional",
-        "cross_vendor_pending": "2026-06-20",
-        "same_vendor_redteam_caveat": "4-lens RedTeam is Claude-family only; shares correlated blind spots until Forge cross-vendor (2026-06-20)",
+        "cross_vendor_pending": None,
+        "same_vendor_redteam_caveat": "This run does not establish independent external review.",
         "metric_prespecified": "prequential next-cell -log loss = the locked SOTA task contract (afr-35), not chosen post-hoc to favor AIF",
         "evidence_strength": (
             "directional, best-among-tested-predictors on a small (few-traveller) fixture; NOT "
             "independent across seeds (the seeds reshuffle the same ~few travellers); CI-separation "
-            "withheld (no valid interval at this cluster count); provisional pending cross-vendor + more travellers"
+            "withheld (no valid interval at this cluster count); additional independent samples are needed"
         ),
         "known_minor_asymmetries": (
             "the AIF posterior is seeded from the train-derived D prior the soft baselines lack; "
-            "measured impact ~1e-4 nats, immaterial vs the ~0.25-nat margin"
+            "this contrast does not isolate the size of that effect"
         ),
         # finding 2: precision self-improvement (paired, NOT fed into the verdict above)
         "precision_gain_loss_win_rate": f"{gain_loss_wins}/{n}",
@@ -506,23 +503,10 @@ def fair_realization_summary(
             min((key for key in losses if key != "oracle"), key=lambda key: losses[key])
         ),
         "boundary": (
-            "single external simulator realization; synthetic-only fair ladder, "
-            "not oracle-beating, not state-of-the-art, and not empirical transfer"
+            "Single synthetic input scored on the fair ladder. This score is not oracle-beating "
+            "and cannot establish simulator provenance or empirical transfer."
         ),
     }
-
-
-def required_external_realization_ids(
-    external_realization_fractal_dimensions: Sequence[float] | None = None,
-) -> tuple[str, ...]:
-    dimensions = (
-        tuple(external_realization_fractal_dimensions)
-        if external_realization_fractal_dimensions is not None
-        else (1.21, 1.45, 1.7)
-    )
-    return ("current_external_realization",) + tuple(
-        f"pinned_external_repeat_{idx}" for idx, _ in enumerate(dimensions, start=1)
-    )
 
 
 def fair_external_realization_manifest(
@@ -530,21 +514,43 @@ def fair_external_realization_manifest(
     *,
     current_external_observations: ExternalObservationPaths = None,
     required_realization_ids: tuple[str, ...] | None = None,
+    generation: ExternalGeneration | None = None,
 ) -> dict[str, object]:
     from .config import load_config
     from .observation_sources import load_observation_sequence
 
     config = load_config(config_path)
+    declared = required_external_realization_ids(
+        config.robustness.external_realization_fractal_dimensions
+    )
     if required_realization_ids is None:
-        required_realization_ids = required_external_realization_ids(
-            config.robustness.external_realization_fractal_dimensions
-        )
+        required_realization_ids = declared
+    if not required_realization_ids or len(set(required_realization_ids)) != len(
+        required_realization_ids
+    ):
+        raise ValueError("expected a nonempty roster of unique realization IDs")
     observation_paths = _external_observation_path_map(
         current_external_observations,
         required_realization_ids=required_realization_ids,
     )
     rows: list[dict[str, object]] = []
-    for idx, realization_id in enumerate(required_realization_ids):
+    expected = generation.expected() if generation else {}
+    complete_roster = bool(
+        len(declared) >= 2
+        and required_realization_ids == declared == tuple(expected)
+        and set(observation_paths) == set(declared)
+        and config.fractalrabbit.execution == "fixture"
+        and expected[declared[0]].robustness.external_realization_fractal_dimensions
+        == config.robustness.external_realization_fractal_dimensions
+        and all(
+            run.fractalrabbit.upstream_commit == config.fractalrabbit.upstream_commit
+            and run.fractalrabbit.upstream_repo == config.fractalrabbit.upstream_repo
+            for run in expected.values()
+        )
+    )
+    fixture_ids = fixture_digests(config) if complete_roster else set()
+    distinct_reports = set()
+    for realization_id in required_realization_ids:
         path = observation_paths.get(realization_id)
         if path is None or not path.is_file():
             rows.append(
@@ -560,6 +566,7 @@ def fair_external_realization_manifest(
             )
             continue
         try:
+            input_sha = file_sha256(path)
             sequence = load_observation_sequence(
                 config,
                 path,
@@ -571,6 +578,33 @@ def fair_external_realization_manifest(
                 smoothing=config.inference.smoothing,
             )
             row["realization_id"] = realization_id
+            parsed_sha = waypoint_sha256(sequence.observations)
+            row["observations_sha256"] = parsed_sha
+            if complete_roster:
+                try:
+                    proof = verified_source(
+                        generation,
+                        expected[realization_id],
+                        path,
+                        parsed_sha,
+                        input_sha,
+                    )
+                except (
+                    ValueError,
+                    KeyError,
+                    OSError,
+                    TypeError,
+                    AttributeError,
+                ) as exc:
+                    row["producer_error"] = str(exc)
+                else:
+                    row["producer"] = proof
+                    if parsed_sha in fixture_ids or parsed_sha in distinct_reports:
+                        row["producer_error"] = (
+                            "fixture or repeated parsed observations"
+                        )
+                    else:
+                        distinct_reports.add(parsed_sha)
             rows.append(row)
         except Exception as exc:
             rows.append(
@@ -590,12 +624,15 @@ def fair_external_realization_manifest(
         and row.get("handicap_is_real") is True
         for row in completed
     )
-    can_promote = bool(all_required_completed and all_completed_agree)
+    verified = complete_roster and len(distinct_reports) == len(declared)
+    can_promote = bool(verified and all_required_completed and all_completed_agree)
     status = (
         "promotion_ready"
         if can_promote
         else "blocked_external_realizations_incomplete"
         if not all_required_completed
+        else "blocked_external_realizations_unverified"
+        if not verified
         else "blocked_external_realizations_disagree"
     )
     return {
@@ -608,13 +645,20 @@ def fair_external_realization_manifest(
         ),
         "failed_count": sum(1 for row in rows if row.get("status") == "failed"),
         "all_required_completed": all_required_completed,
+        "all_required_producers_verified": verified,
+        "distinct_current_realizations": len(distinct_reports),
+        "generation_id": generation.generation_id if generation else None,
+        "external_config": str(generation.config_path.resolve())
+        if generation
+        else None,
+        "fixture_config": str(Path(config_path).resolve()),
         "all_completed_agree_on_boundary_controls": all_completed_agree,
         "can_promote_beyond_fixture_language": can_promote,
         "rows": rows,
         "boundary": (
-            "Multiple current external simulator realizations are required before fixture-positive "
-            "fair-ladder language can be promoted. Completed rows are still synthetic simulator "
-            "evidence, not empirical transfer."
+            "A completed row records scoring only. Promotion requires distinct, current "
+            "simulator outputs with verified producers and consistent controls. Distinct "
+            "reports do not establish independence or empirical transfer."
         ),
     }
 
@@ -623,10 +667,13 @@ def write_fair_external_realizations(
     config_path: str | Path,
     out_path: str | Path,
     current_external_observations: ExternalObservationPaths = None,
+    *,
+    generation: ExternalGeneration | None = None,
 ) -> Path:
     payload = fair_external_realization_manifest(
         config_path,
         current_external_observations=current_external_observations,
+        generation=generation,
     )
     output = Path(out_path)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -646,14 +693,20 @@ def _external_observation_path_map(
     if isinstance(current_external_observations, str | Path):
         return {required_realization_ids[0]: Path(current_external_observations)}
     if isinstance(current_external_observations, Mapping):
+        if not all(isinstance(name, str) for name in current_external_observations):
+            raise ValueError("expected named external realization IDs")
         return {
-            str(realization_id): Path(path) if path is not None else None
+            realization_id: Path(path) if path is not None else None
             for realization_id, path in current_external_observations.items()
         }
+    # A sequence assigns every position, including missing values. Named
+    # records can instead omit unavailable realizations.
+    if len(current_external_observations) != len(required_realization_ids):
+        raise ValueError("expected one positional input per required realization")
     return {
         realization_id: Path(path) if path is not None else None
         for realization_id, path in zip(
-            required_realization_ids, current_external_observations
+            required_realization_ids, current_external_observations, strict=True
         )
     }
 
@@ -662,8 +715,10 @@ def run_and_write_fair_inference(
     config_path: str | Path,
     out_path: str | Path,
     observations_path: ExternalObservationPaths = None,
+    *,
+    generation: ExternalGeneration | None = None,
 ) -> Path:
-    """Run the fair-inference ladder + noise sweep + SOTA robustness and write the artifact.
+    """Run the fair-inference ladder + smoothing sweep + SOTA robustness and write the artifact.
 
     The primary artifact always uses the configured fixture. If a current external
     observations file is supplied, the artifact records it as an explicitly
@@ -717,6 +772,7 @@ def run_and_write_fair_inference(
     payload["external_realizations"] = fair_external_realization_manifest(
         config_path,
         current_external_observations=observations_path,
+        generation=generation,
     )
     output = Path(out_path)
     output.parent.mkdir(parents=True, exist_ok=True)

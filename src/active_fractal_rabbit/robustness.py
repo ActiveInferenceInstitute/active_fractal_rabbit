@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import subprocess
 from collections.abc import Callable, Iterable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from statistics import median
+from uuid import uuid4
 
 from .config import derived_run
+from .fractalrabbit import FractalRabbitRunner, file_sha256, waypoint_sha256
 
 
 def empirical_interval(values: Iterable[float]) -> dict[str, float]:
@@ -80,6 +82,7 @@ def candidate_commits_from_repo(
             current_commit,
         ],
         cwd=repo,
+        env=FractalRabbitRunner._git_environment(),
         text=True,
         capture_output=True,
         check=False,
@@ -101,17 +104,20 @@ def run_and_write_upstream_sensitivity(
     """Try prior upstream commits and write success or honest blocked status."""
 
     provider = candidate_provider or (lambda limit: [])
-    run_candidate = runner or (lambda sha: None)
-    attempted = provider(candidate_limit)
+    # The v1 attempted_commits field contains the entire proposed list,
+    # including candidates after the first success. Only runner calls are trials.
+    candidates = provider(candidate_limit)
+    executed: list[str] = []
     selected = None
     metrics = None
     attempt_errors: dict[str, str] = {}
-    for sha in attempted:
+    for sha in candidates:
+        if runner is None:
+            break
+        executed.append(sha)
         try:
-            result = run_candidate(sha)
-        except (
-            Exception
-        ) as exc:  # pragma: no cover - exact external failures are host-specific
+            result = runner(sha)
+        except Exception as exc:
             attempt_errors[sha] = str(exc)
             continue
         if result is not None:
@@ -122,14 +128,16 @@ def run_and_write_upstream_sensitivity(
     payload = {
         "schema": "active-fractal-rabbit-upstream-sensitivity-v1",
         "current_commit": current_commit,
-        "attempted_commits": attempted,
+        "attempted_commits": candidates,
+        "executed_commits": executed,
         "selected_commit": selected,
         "status": "completed" if selected else "blocked",
         "metrics": metrics or {},
         "attempt_errors": attempt_errors,
         "caveat": (
             "A second FractalRabbit revision is compared only when it builds under the current JDK/Maven "
-            "toolchain. If no attempted revision builds, this remains an explicit blocked artifact."
+            "toolchain. The candidate list can include untested revisions. A blocked result "
+            "means no comparable metrics were obtained."
         ),
     }
     out = Path(out_path)
@@ -190,17 +198,51 @@ def compare_upstream_metrics(
     }
 
 
-def write_variance_bands(out_path, rows: list[dict[str, float]]):
+@dataclass
+class VarianceGeneration:
+    """Current producer handoff, never reconstructed by scanning a run directory."""
+
+    execution: str
+    n_realizations: int
+    generation_id: str = field(default_factory=lambda: uuid4().hex, init=False)
+    sources: dict[str, tuple[Path, str]] = field(default_factory=dict, init=False)
+    observations_sha256: dict[str, str] = field(default_factory=dict, init=False)
+
+
+def write_variance_bands(
+    out_path,
+    rows: list[dict[str, float]],
+    *,
+    generation: VarianceGeneration | None = None,
+):
+    payload = summarize_variance_bands(rows)
+    if generation is not None:
+        payload["generation_id"] = generation.generation_id
+        payload["execution"] = generation.execution
+        payload["observation_sources"] = {
+            name: {
+                "path": str(path),
+                "sha256": digest,
+                "observations_sha256": generation.observations_sha256[name],
+            }
+            for name, (path, digest) in generation.sources.items()
+        }
     out = Path(out_path)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(
-        json.dumps(summarize_variance_bands(rows), indent=2, sort_keys=True) + "\n",
+        json.dumps(payload, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
     return out
 
 
-def run_and_write_variance_bands(config_path, out_path, *, n_realizations: int):
+def run_and_write_variance_bands(
+    config_path,
+    out_path,
+    *,
+    n_realizations: int,
+    generation: VarianceGeneration | None = None,
+):
     """Run repeated synthetic realizations and summarize key verdict metrics.
 
     The repeated runs use the same simulator/configuration but force the model
@@ -220,6 +262,17 @@ def run_and_write_variance_bands(config_path, out_path, *, n_realizations: int):
     from .structure_recovery import run_structure_recovery
 
     base = load_config(config_path)
+    if type(n_realizations) is not int or n_realizations < 1:
+        raise ValueError("n_realizations must be a positive integer")
+    if generation is not None and (
+        generation.execution != base.fractalrabbit.execution
+        or generation.n_realizations != n_realizations
+        or generation.sources
+        or generation.observations_sha256
+    ):
+        raise ValueError(
+            "variance generation must be fresh and match the selected lane and count"
+        )
     rows: list[dict[str, float]] = []
     for index in range(n_realizations):
         run_id = f"variance_realization_{index + 1}"
@@ -227,9 +280,28 @@ def run_and_write_variance_bands(config_path, out_path, *, n_realizations: int):
         inference = replace(base.inference, model=model)
         cfg = derived_run(base, run_id, inference=inference)
         result = run_pipeline(cfg, config_path)
+        if generation is not None:
+            source = result.observations_path
+            digest = result.metadata["observation_bundle"]["xy_sha256"]
+            if (
+                result.run_id != run_id
+                or result.metadata["fractalrabbit_execution"] != generation.execution
+                or source.is_symlink()
+                or file_sha256(source) != digest
+            ):
+                raise ValueError(
+                    f"variance result does not match the current run: {run_id}"
+                )
         sequence = discretize_observations(
             parse_waypoint_csv(result.observations_path), cfg.inference
         )
+        if generation is not None:
+            if source.is_symlink() or file_sha256(source) != digest:
+                raise ValueError(f"variance observations changed during read: {run_id}")
+            generation.sources[run_id] = source, digest
+            generation.observations_sha256[run_id] = waypoint_sha256(
+                sequence.observations
+            )
         pomdp = build_pomdp(sequence, cfg.inference.smoothing)
         anticipatory = run_anticipatory_analysis(
             sequence,
@@ -268,7 +340,7 @@ def run_and_write_variance_bands(config_path, out_path, *, n_realizations: int):
                 - mission.pragmatic_recovery,
             }
         )
-    return write_variance_bands(out_path, rows)
+    return write_variance_bands(out_path, rows, generation=generation)
 
 
 def _abs_delta(left: dict[str, object], right: dict[str, object], key: str) -> float:

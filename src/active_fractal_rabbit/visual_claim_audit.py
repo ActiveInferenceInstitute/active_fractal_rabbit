@@ -137,7 +137,7 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
         ("empirical validity",),
     ),
     "sparsity_recovery": VisualExpectation(
-        "Show recovery degradation under deterministic report thinning.",
+        "Compare recovery and resampling variability under deterministic report thinning.",
         "Sparsity analysis rows over achieved subsample fractions.",
         "Recovery and uncertainty curves by sparsity level.",
         ("sparsity_analysis.json", "subsamples"),
@@ -194,7 +194,7 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
     ),
     "upstream_sensitivity": VisualExpectation(
         "Show whether upstream simulator comparison is comparable or blocked.",
-        "Upstream sensitivity status rows and attempted commits.",
+        "Upstream sensitivity status rows, candidate commits and executed comparisons.",
         "Status panel with explicit blocked/comparable labeling.",
         ("upstream_sensitivity.json", "blocked"),
         ("silent robustness",),
@@ -256,9 +256,9 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
         ("empirical latent-mode validation",),
     ),
     "factorial_model_gate_matrix": VisualExpectation(
-        "Compare factorial lane performance against stronger sequence baselines.",
+        "Display model losses within prediction targets without a cross-target ranking.",
         "Factorial model comparison rows.",
-        "Model-loss matrix with gate status.",
+        "Grouped scores with prediction targets, sample sizes and gate scope.",
         ("switching-HMM", "particle/state-space"),
         ("state-of-the-art predictive performance",),
     ),
@@ -277,9 +277,9 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
         ("per-person linkage", "real-population"),
     ),
     "poisoning_robustness": VisualExpectation(
-        "Show VFE integrity triage under crude synthetic corruptions.",
-        "Poisoning robustness rows with VFE and Markov surprise.",
-        "AUC/status panels against nulls.",
+        "Compare reference and Markov surprise under synthetic corruptions.",
+        "Paired reference and Markov surprise scores.",
+        "Paired AUC ranges for reported history and clean-fit sensitivity with null checks.",
         ("poisoning_robustness.json", "Markov-surprise"),
         ("generalized robustness assurance",),
     ),
@@ -329,16 +329,27 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
     ),
     "fair_inference": VisualExpectation(
         "Show how much latent-cell inference helps under a fair, transition-source-matched comparison.",
-        "Predictor-ladder losses with CI plus the recursion-advantage-vs-noise curve.",
-        "Horizontal loss bars with CI whiskers and a zero-crossing advantage curve over emission noise.",
-        ("fair_inference.json", "soft marginalization"),
+        "Matched predictor losses and the soft Markov minus recursive AIF loss gap at each smoothing level.",
+        "Mean loss bars and signed gaps as emission and transition pseudocounts vary together. The recursive filter also uses a fitted initial prior.",
+        (
+            "fair_inference.json",
+            "soft marginalization",
+            "fitted initial prior",
+            "transition pseudocounts",
+            "observed cells stay fixed",
+        ),
         ("state-of-the-art claim",),
     ),
     "fair_power_regime": VisualExpectation(
-        "Show whether the fair AIF advantage survives a clustered bootstrap as travellers and noise vary.",
-        "A traveller-count x observation-noise regime map of the clustered AIF advantage.",
+        "Show how sample size and joint smoothing affect the loss gap between return-boosted predictors.",
+        "Mean soft Markov loss minus recursive AIF loss by traveller count and shared smoothing pseudocount.",
         "A diverging heatmap with per-cell advantage values and solid or dashed rings that expose clustered-CI and seed-robust uncertainty status.",
-        ("power_analysis.json", "clustered"),
+        (
+            "power_analysis.json",
+            "clustered",
+            "transition pseudocounts",
+            "observed cells stay fixed",
+        ),
         ("blanket state-of-the-art claim",),
     ),
     "partial_observability": VisualExpectation(
@@ -363,10 +374,10 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
         ("state-of-the-art claim", "real-mobility claim"),
     ),
     "regime_mechanism_synthesis": VisualExpectation(
-        "Show WHERE active inference wins or loses across the regime grid, HOW MUCH (magnitude and CI), and WHY (multiplicity and confound-battery standing), in one place.",
-        "Per-regime AIF-vs-fair magnitude with clustered CI, Holm-survival status, and confound-battery/mobility standing, joined into one mechanism verdict per regime.",
-        "A color-coded dumbbell/error-bar plot over regimes, colored by mechanism verdict, with per-row confound-battery and mobility annotations.",
-        ("regime_mechanism_synthesis.json", "Holm", "confound"),
+        "Compare directional evidence across synthetic regimes with Holm decisions and confound checks.",
+        "Mean loss differences, an envelope of traveller-clustered intervals and single-draw confound and mobility checks.",
+        "Dots show draw means. Lines span the extreme per-draw endpoints. Labels identify the diagnostic draw.",
+        ("regime_mechanism_synthesis.json", "Holm", "confound", "envelope", "draw"),
         ("state-of-the-art claim", "real-mobility claim"),
     ),
     "regime_switch_phase_diagnostic": VisualExpectation(
@@ -390,8 +401,8 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
     ),
     "privacy_utility_repeats": VisualExpectation(
         "Show repeated-draw privacy-utility stability only where source observations actually exist.",
-        "Canonical fixture row plus explicit unavailable variance-realization rows.",
-        "Status bars and utility-spread markers over completed and unavailable repeat rows.",
+        "Canonical fixture and the current variance draws with explicit availability.",
+        "Paired endpoint utilities aligned with each input’s all-grid decisions.",
         (
             "privacy_utility_frontier_repeats.json",
             "unavailable",
@@ -413,10 +424,15 @@ FIGURE_EXPECTATIONS: dict[str, VisualExpectation] = {
         ("operational usefulness", "privacy guarantees", "real-world utility"),
     ),
     "model_comparison_under_noise": VisualExpectation(
-        "Show where active inference leads: rank every implemented predictor by fair loss under the noisy regime so the belief-marginalizing advantage is visible against the other methods.",
+        "Rank the implemented predictors and report direction for a matched active inference comparison.",
         "Per-method mean next-cell loss on the locked noisy-emission lane, grouped by how each method treats the noisy observation.",
-        "A ranked horizontal bar chart of per-method loss with CI whiskers, coloured by method group, active inference marked at the top.",
-        ("model_comparison_leaderboard.json", "noisy", "belief-marginalizing"),
+        "Ranked loss bars with marginal whiskers, method groups, the measured AIF rank and the paired result.",
+        (
+            "model_comparison_leaderboard.json",
+            "noisy",
+            "belief-marginalizing",
+            "direction unresolved",
+        ),
         (
             "global state-of-the-art claim",
             "oracle-beating result",
@@ -602,6 +618,31 @@ def _source_conditioned_visual_violations(
         return [f"source artifact unreadable for conditioned audit: {exc}"]
     lower_caption = caption.lower()
     violations: list[str] = []
+    if key == "privacy_frontier":
+        rows = payload.get("frontier")
+        rows = rows if isinstance(rows, list) else []
+        values = [
+            row.get("co_travel_coincidence")
+            for row in rows
+            if isinstance(row, dict) and row.get("modalities") == "all"
+        ]
+        if (
+            len(values) != 1
+            or type(values[0]) not in (int, float)
+            or not 0 <= values[0] <= 1
+        ):
+            violations.append("missing or invalid full-location coincidence fraction")
+        elif (
+            f"cell and time coincidence fraction is {values[0]:.2f}."
+            not in lower_caption
+        ):
+            violations.append(
+                "caption disagrees with full-location coincidence fraction"
+            )
+        label = payload.get("source_label")
+        if label and f"signatures on {label}." not in lower_caption:
+            violations.append("caption disagrees with signature input")
+        return violations
     if key == "regime_switch_phase_diagnostic":
         segments = payload.get("segments", [])
         segments = segments if isinstance(segments, list) else []

@@ -1,19 +1,8 @@
-"""Routine-break (anomaly) detection via variational free energy / surprise.
+"""Score synthetic cell replacements by predictive surprise.
 
-The reference filter's per-step predictive loss, ``-log p(o_t | prior_t)``, is
-the variational free energy of the observation under the running belief — i.e.
-*surprise*. A routine-break (a report from a cell the traveller's learned
-dynamics did not expect) should be surprising in a way a naive novelty detector
-("have I seen this cell before?") misses, because surprise folds in the
-transition model: a jump to a cell that is globally common but unreachable from
-the current belief is still surprising.
-
-The honest evaluation is a separability/ROC measurement, never an asserted
-detection rate: the generative model is fit on the clean routine, anomalies are
-injected into the observation stream, and we report the area under the ROC for
-surprise against the injected labels — alongside a novelty baseline on the same
-labels. Everything is a synthetic-data software measurement on the pinned
-FractalRabbit generator, not empirical anomaly detection on real traces.
+The reference fits the complete clean stream. Report the frequency of targets
+absent from that stream alongside ROC AUC. This differs from online novelty,
+which marks the first occurrence in the altered stream.
 """
 
 from __future__ import annotations
@@ -33,10 +22,9 @@ def inject_routine_breaks(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Inject routine-breaks at a fraction of non-first steps.
 
-    ``mode='rare'`` forces the globally rarest cell (a clear break); ``mode='random'``
-    forces a random *different* cell (a subtler break). Reporting both honestly
-    bounds how detection scales with anomaly strength rather than claiming a single
-    near-perfect number. Returns (anomalous_cells, labels).
+    Rare selects the least occupied grid cell, including empty cells. Random
+    draws a different cell uniformly. Labels mark selected reports even if the
+    rare target already equals the original cell.
     """
 
     cells = np.asarray(sequence.spatial_states, dtype=int)
@@ -78,10 +66,15 @@ def novelty_baseline(cells: np.ndarray, first: np.ndarray) -> np.ndarray:
 
 
 def detection_auc(score: np.ndarray, labels: np.ndarray, mask: np.ndarray) -> float:
-    """Mann-Whitney AUC: probability a positive scores above a negative."""
+    """Return Mann-Whitney AUC for binary labels, giving ties half credit."""
 
     s = np.asarray(score)[mask]
     y = np.asarray(labels)[mask]
+    if y.dtype != np.bool_:
+        if not np.all((y == 0) | (y == 1)):
+            raise ValueError("scored labels must be binary")
+        # Integer arrays would select rank positions instead of class members.
+        y = y.astype(bool)
     n_pos = int(np.sum(y))
     n_neg = int(y.size - n_pos)
     if n_pos == 0 or n_neg == 0:
@@ -111,6 +104,8 @@ class AnomalyResult:
     novelty_auc: float
     mean_surprise_anomaly: float
     mean_surprise_normal: float
+    n_changed: int
+    n_unvisited: int
 
 
 def run_anomaly_detection(
@@ -121,10 +116,7 @@ def run_anomaly_detection(
     seed: int = 0,
     mode: str = "rare",
 ) -> AnomalyResult:
-    """Fit the generative model on the CLEAN routine, score surprise on a stream
-    with injected routine-breaks, and report the honest ROC against a novelty
-    baseline. Training on the clean routine (not the anomalous stream) is what
-    makes a break genuinely surprising rather than partially learned."""
+    """Fit the clean stream and score labelled non-initial reports by ROC AUC."""
 
     first = np.asarray(sequence.is_first_observation, dtype=bool)
     clean_model = build_pomdp(sequence, smoothing)  # fit on the clean routine
@@ -135,6 +127,9 @@ def run_anomaly_detection(
     )
     novelty = novelty_baseline(anomalous_cells, first)
     mask = ~first
+    clean = np.asarray(sequence.spatial_states, dtype=int)
+    occupancy = np.bincount(clean, minlength=sequence.num_spatial_states)
+    targets = anomalous_cells[labels]
     return AnomalyResult(
         n_anomalies=int(labels.sum()),
         n_scored=int(mask.sum()),
@@ -142,6 +137,8 @@ def run_anomaly_detection(
         novelty_auc=detection_auc(novelty, labels, mask),
         mean_surprise_anomaly=float(surprise[labels & mask].mean()),
         mean_surprise_normal=float(surprise[(~labels) & mask].mean()),
+        n_changed=int(np.count_nonzero(targets != clean[labels])),
+        n_unvisited=int(np.count_nonzero(occupancy[targets] == 0)),
     )
 
 
@@ -171,11 +168,27 @@ def run_and_write_anomaly(config_path, observations_path, out_path, *, seed: int
     rand = run_anomaly_detection(
         sequence, smoothing=config.inference.smoothing, seed=seed, mode="random"
     )
+    fixture = config.fractalrabbit.fixture_csv
     payload = {
         "schema": ANOMALY_SCHEMA,
         "source": source,
+        "source_label": "the fixture"
+        if fixture and obs.resolve() == Path(fixture).resolve()
+        else "the supplied simulation",
+        "seed": seed,
         "n_anomalies": rare.n_anomalies,
         "n_scored": rare.n_scored,
+        "n_cells": sequence.num_spatial_states,
+        "n_unvisited_cells": sequence.num_spatial_states
+        - len(np.unique(sequence.spatial_states)),
+        "replacement_support": {
+            name: {
+                "n_labelled": result.n_anomalies,
+                "n_changed": result.n_changed,
+                "n_unvisited": result.n_unvisited,
+            }
+            for name, result in (("rare", rare), ("random", rand))
+        },
         "vfe_auc": rare.vfe_auc,
         "vfe_auc_rare": rare.vfe_auc,
         "vfe_auc_random": rand.vfe_auc,
@@ -183,10 +196,11 @@ def run_and_write_anomaly(config_path, observations_path, out_path, *, seed: int
         "mean_surprise_anomaly": rare.mean_surprise_anomaly,
         "mean_surprise_normal": rare.mean_surprise_normal,
         "caveat": (
-            "Routine-break detection via filter surprise (variational free energy), scored as ROC "
-            "AUC against injected synthetic anomalies, with a first-occurrence novelty baseline on the "
-            "same labels. Synthetic-data software measurement on the pinned FractalRabbit generator, "
-            "not empirical anomaly detection on real traces."
+            "Synthetic routine breaks. The reference fits all clean reports and scores negative "
+            "log predictive probability after replacing only cells. Each n_unvisited counts labelled "
+            "reports whose target cell never occurred in the clean stream. Rare targets can be "
+            "empty or unchanged. Novelty marks first occurrences on the rare stream only. "
+            "The AUCs describe these replacements and do not establish empirical detection."
         ),
     }
     out = Path(out_path)

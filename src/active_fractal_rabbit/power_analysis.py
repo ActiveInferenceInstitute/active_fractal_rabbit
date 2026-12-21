@@ -1,28 +1,11 @@
-"""Fair-frontier power / regime analysis (session 20).
+"""Measure how the comparison varies with traveller count and model smoothing.
 
-The session-19 fair-frontier result — an active-inference predictor is the lowest-loss
-fair predictor — rested on a tiny fixture (~2 holdout travellers), so its uncertainty
-could not be honestly intervalled (a per-step bootstrap overstates precision; a
-traveller-clustered bootstrap is degenerate at ~2 clusters). This module answers the
-question that limitation raised: *does the advantage survive a proper traveller-clustered
-bootstrap once there are enough travellers, and in which regime?*
-
-It sweeps two axes on deterministic synthetic data at a fixed spatial resolution:
-
-* **traveller count** — more travellers on a fixed cell grid means the shared population
-  transition model becomes sufficient on its own, so the per-traveller recursive belief
-  has less to add. (Count and per-cell occupancy density co-vary by construction at a
-  fixed resolution; this is the real mechanism, not a removable confound.)
-* **observation noise** (emission smoothing) — a diffuse emission leaves the agent
-  guessing the current cell, which is exactly where a recursive temporal belief earns
-  its keep.
-
-The comparison is the strongest fair pairing — the active-inference filter with a
-return prior (`aif+boost`) vs the return-boosted soft Markov (`soft+boost`) — scored on
-the SAME holdout steps with the SAME transition source, and the advantage is intervalled
-with a TRAVELLER-CLUSTERED bootstrap (the correct unit; per-step bootstrap overstates
-precision because steps within a traveller are correlated). Nothing here asserts a win;
-it measures one, per regime cell.
+Compare a recursive filter and a soft Markov predictor, both with a return
+prior, on identical steps. At fixed grid resolution, changing traveller
+count also changes occupancy counts per cell. Smoothing changes both the
+emission fit and transition pseudocounts. Each draw holds reported cells
+fixed throughout the smoothing sweep. Uncertainty is measured separately
+within and between draws.
 """
 
 from __future__ import annotations
@@ -120,49 +103,113 @@ def generate_synthetic_sequence(
     )
 
 
+# Bound the temporary index and gathered-value arrays independently of n_boot.
+_BOOTSTRAP_CHUNK_ELEMENTS = 65_536
+
+
+def _clustered_bootstrap_means(
+    diffs: np.ndarray,
+    traveller_ids: np.ndarray,
+    *,
+    n_boot: int,
+    seed: int,
+    replay: bool = False,
+) -> tuple[np.ndarray, int]:
+    """Pool steps for each draw without expanding repeated travellers' rows."""
+    order = np.argsort(traveller_ids, kind="stable")
+    labels = traveller_ids[order]
+    starts = np.r_[0, np.flatnonzero(labels[1:] != labels[:-1]) + 1]
+    n = len(starts)
+    if n < 2:
+        raise ValueError("traveller-clustered bootstrap needs >=2 distinct travellers")
+    values = diffs[order]
+    counts = np.diff(np.r_[starts, len(values)])
+    sums = np.add.reduceat(values, starts)
+    magnitudes = np.add.reduceat(np.abs(values), starts)
+    rng = np.random.default_rng(seed)
+    means = np.empty(n_boot, dtype=float)
+    chunk = max(1, _BOOTSTRAP_CHUNK_ELEMENTS // n)
+    # Sampling integer positions in sorted ID order consumes the same random
+    # stream as repeated rng.choice(unique_ids, size=n, replace=True).
+    for first in range(0, n_boot, chunk):
+        batch = means[first : first + chunk]
+        picks = rng.choice(n, size=(len(batch), n), replace=True)
+        totals = sums[picks].sum(axis=1)
+        sizes = counts[picks].sum(axis=1)
+        batch[:] = totals / sizes
+        # Grouped summation can change the sign at a cancellation. Use a
+        # conservative roundoff envelope for both reductions, then reproduce
+        # the original within-traveller and pick order only for ambiguous draws.
+        scale = magnitudes[picks].sum(axis=1)
+        tolerance = (4 * np.finfo(float).eps * sizes) * scale
+        ambiguous = (scale > 0) & (np.abs(totals) <= tolerance)
+        for index in range(len(batch)) if replay else np.flatnonzero(ambiguous):
+            batch[index] = np.concatenate(
+                [values[starts[i] : starts[i] + counts[i]] for i in picks[index]]
+            ).mean()
+    return means, n
+
+
 def traveller_clustered_bootstrap_stats(
     diffs, traveller_ids, *, n_boot: int = 2000, seed: int = 7
 ) -> dict[str, float]:
-    """Traveller-clustered bootstrap of the mean paired difference.
+    """Resample travellers with replacement and pool all their paired steps.
 
-    Resamples whole TRAVELLERS (clusters) with replacement — the honest unit, since
-    steps within a traveller are correlated. Returns the observed mean, the 95%
-    percentile CI ``(ci_low, ci_high)``, and an EXACT one-sided bootstrap p-value for the
-    alternative ``mean_diff > 0`` (i.e. "B better", since ``diffs`` are oriented
-    positive => B better). The p-value is the Davison–Hinkley achieved significance level
-    ``(1 + #{bootstrap means <= 0}) / (n_boot + 1)`` — the same bootstrap distribution the
-    CI is read from, so CI and p-value are dual and never disagree. The ``+1`` correction
-    keeps the p-value strictly positive (a percentile CI can exclude 0 while a naive
-    fraction would round to 0).
+    Each sampled traveller contributes its full step count, including when
+    cluster lengths differ. The 95% percentile interval and directional tail
+    fraction use the same seeded draws. For positive differences favoring B,
+    the reported one-sided value is (1 + count(means <= 0)) / (n_boot + 1).
+    The correction prevents a zero value with a finite number of draws.
     """
-
-    diffs = np.asarray(diffs, dtype=float)
+    diffs = np.asarray(diffs)
     travs = np.asarray(traveller_ids)
-    uniq = np.unique(travs)
-    if len(uniq) < 2:
-        # a cluster bootstrap with one cluster is degenerate (zero between-cluster variance) —
-        # fail loud rather than emit a falsely tight interval
-        raise ValueError("traveller-clustered bootstrap needs >=2 distinct travellers")
-    by_traveller = {int(t): diffs[travs == t] for t in uniq}
-    rng = np.random.default_rng(seed)
-    means = np.empty(n_boot, dtype=float)
-    for b in range(n_boot):
-        pick = rng.choice(uniq, size=len(uniq), replace=True)
-        pooled = np.concatenate([by_traveller[int(t)] for t in pick])
-        means[b] = pooled.mean()
-    # One-sided achieved significance level for the directional alternative H1: mean_diff > 0
-    # ("B better"). No tail-mirroring is needed precisely because the alternative is directional
-    # and pre-specified: a negative observed mean yields p ~= 1 by construction (almost all
-    # bootstrap means fall <= 0), never a falsely small p. Verified empirically — AIF-worse
-    # diffs -> p~=1, AIF-better -> p~=0.
-    n_le_zero = int(np.sum(means <= 0.0))
-    one_sided_p = (1 + n_le_zero) / (n_boot + 1)
+    if diffs.ndim != 1 or not diffs.size or travs.shape != diffs.shape:
+        raise ValueError("diffs and traveller_ids must be nonempty paired 1-D arrays")
+    if diffs.dtype.kind not in "iuf" or not np.all(np.isfinite(diffs)):
+        raise ValueError("diffs must be finite real numbers")
+    if travs.dtype.kind not in "iu" and not (
+        travs.dtype.kind == "f"
+        and np.all(np.isfinite(travs))
+        and np.all(travs == np.trunc(travs))
+    ):
+        raise ValueError("traveller_ids must be finite integers")
+    if (
+        not isinstance(n_boot, (int, np.integer))
+        or isinstance(n_boot, bool)
+        or n_boot < 1
+    ):
+        raise ValueError("n_boot must be a positive integer")
+    if not isinstance(seed, (int, np.integer)) or isinstance(seed, bool) or seed < 0:
+        raise ValueError("seed must be a nonnegative integer")
+    n_boot = int(n_boot)
+    try:
+        with np.errstate(over="raise", invalid="raise"):
+            diffs = diffs.astype(float, copy=False)
+            means, n = _clustered_bootstrap_means(
+                diffs, travs, n_boot=n_boot, seed=int(seed)
+            )
+            # Even if every draw retains its sign, interpolating a percentile
+            # between opposite signs can flip an endpoint across zero. Replay
+            # that rare case in the original order to preserve the win flags.
+            nonpositive = int(np.count_nonzero(means <= 0))
+            if not np.any(means == 0) and any(
+                nonpositive - 1 < q * (n_boot - 1) < nonpositive for q in (0.025, 0.975)
+            ):
+                means, _ = _clustered_bootstrap_means(
+                    diffs, travs, n_boot=n_boot, seed=int(seed), replay=True
+                )
+                # Bind the reported tail to the same final means as both endpoints.
+                nonpositive = int(np.count_nonzero(means <= 0))
+            low, high = np.percentile(means, [2.5, 97.5])
+            observed = float(diffs.mean())
+    except FloatingPointError as exc:
+        raise ValueError("bootstrap arithmetic exceeded finite float range") from exc
     return {
-        "mean": float(np.mean(diffs)),
-        "ci_low": float(np.percentile(means, 2.5)),
-        "ci_high": float(np.percentile(means, 97.5)),
-        "one_sided_p": float(one_sided_p),
-        "n_travellers": int(uniq.size),
+        "mean": observed,
+        "ci_low": float(low),
+        "ci_high": float(high),
+        "one_sided_p": (1 + nonpositive) / (n_boot + 1),
+        "n_travellers": n,
     }
 
 
@@ -253,17 +300,19 @@ def fair_power_regime_map(
     gen_seeds: tuple[int, ...] = DEFAULT_GEN_SEEDS,
     n_boot: int = 1000,
 ) -> dict[str, object]:
-    """Sweep (traveller count x observation noise) across MULTIPLE generator draws and
-    report the AIF advantage per cell with across-draw robustness.
+    """Resample whole travellers within draws and measure variation across draws.
 
-    The clustered bootstrap captures within-draw uncertainty; sweeping generator seeds adds
-    the between-draw variance it cannot see. A cell is a *seed-robust win* only if its
-    clustered CI separates from zero in EVERY generator draw — the honest bar for a
-    small-magnitude regime claim. The 2D answer: the advantage is large with few travellers,
-    vanishes at scale under a clean emission as the shared population transition model becomes
-    sufficient, and re-emerges as a monotone gradient with observation noise.
+    A robust win requires a positive lower interval limit in every draw.
+    The output retains the original clean/noise field names for consumers.
     """
-
+    if not traveller_counts or any(n < 2 for n in traveller_counts):
+        raise ValueError("traveller counts must be at least two")
+    if not smoothing_levels or any(
+        not np.isfinite(s) or s <= 0 for s in smoothing_levels
+    ):
+        raise ValueError("smoothing levels must be finite and positive")
+    traveller_counts = tuple(sorted(set(traveller_counts)))
+    smoothing_levels = tuple(sorted(set(smoothing_levels)))
     if not gen_seeds:
         raise ValueError("at least one generator seed is required")
     cells: list[dict[str, object]] = []
@@ -316,9 +365,7 @@ def fair_power_regime_map(
 
     def cell(n_trav, sm):
         return next(
-            c
-            for c in cells
-            if c["traveller_count"] == n_trav and abs(c["smoothing"] - sm) < 1e-9
+            c for c in cells if c["traveller_count"] == n_trav and c["smoothing"] == sm
         )
 
     n_small, n_large = traveller_counts[0], traveller_counts[-1]
@@ -345,38 +392,29 @@ def fair_power_regime_map(
     any_win = any(bool(c["seed_robust_win"]) for c in cells)
     any_non_win = any(not bool(c["seed_robust_win"]) for c in cells)
 
+    def describe(row):
+        return (
+            f"{row['traveller_count']} travellers, smoothing {row['smoothing']:g}, "
+            f"mean gain {row['mean_advantage_nats']:+.3f} nats, "
+            f"across-draw SD {row['advantage_sd_across_seeds']:.3f}, "
+            f"positive lower interval in every draw = {row['seed_robust_win']}"
+        )
+
+    selected = [small_clean, large_clean, large_noisy]
+    endpoints = list(dict.fromkeys(describe(row) for row in selected))
     verdict = (
-        "Fair-frontier AIF advantage is REGIME-BOUND (traveller-clustered bootstrap over "
-        f"{len(gen_seeds)} generator draws; seed-robust = CI-separated in every draw). With few "
-        f"travellers ({n_small}) at a clean emission the active-inference filter is a seed-robust "
-        f"win ({small_clean['mean_advantage_nats']:+.3f} +/- {small_clean['advantage_sd_across_seeds']:.3f} nats). "
-        + (
-            f"At scale ({n_large} travellers) that advantage vanishes under a clean emission "
-            f"({large_clean['mean_advantage_nats']:+.3f} +/- {large_clean['advantage_sd_across_seeds']:.3f} nats, "
-            "not a seed-robust win). "
-            if vanishes_at_scale_clean
-            else f"The advantage persists even at scale under a clean emission ({large_clean['mean_advantage_nats']:+.3f} nats). "
-        )
-        + (
-            "Under observation noise the advantage re-emerges as a monotone gradient with the noise level"
-            + (
-                f", reaching a seed-robust win at the noisiest setting ({large_noisy['mean_advantage_nats']:+.3f} +/- "
-                f"{large_noisy['advantage_sd_across_seeds']:.3f} nats). "
-                if persists_under_noise_at_scale
-                else f" but the noisiest cell is not a seed-robust win ({large_noisy['mean_advantage_nats']:+.3f} nats). "
-            )
-            if noise_gradient_monotone
-            else f". The noise axis is not monotone at scale ({large_noisy['mean_advantage_nats']:+.3f} nats at the noisiest). "
-        )
-        + "Magnitudes differ by an order of magnitude across the map (few-traveller ~0.4 nats vs "
-        "at-scale-noisy ~0.1 nats); cells are selected from a 2D sweep, so the gradient — not any single "
-        "cell — is the claim. Recursive temporal belief earns its keep specifically when the emission is "
-        "uninformative, the realistic sporadic-waypoint condition. None of this beats the oracle-fed "
-        "baseline, so it is a fair-frontier regime characterization, never an operational or oracle-beating claim."
+        f"This regime-bound synthetic comparison uses {len(gen_seeds)} generator draws. "
+        + ". ".join(endpoints)
+        + ". "
+        + f"At the largest count, the gain is nondecreasing with model smoothing = {noise_gradient_monotone}. "
+        "Smoothing changes the emission and transition fits together on unchanged observations. "
+        "This comparison does not test performance against an oracle."
     )
 
     return {
         "schema": POWER_ANALYSIS_SCHEMA,
+        "sweep_axis": "model_smoothing",
+        "observations_perturbed": False,
         "traveller_counts": list(traveller_counts),
         "smoothing_levels": list(smoothing_levels),
         "holdout_fraction": float(holdout_fraction),
@@ -400,11 +438,8 @@ def fair_power_regime_map(
             "seed-robust win only if its clustered CI separates from zero in EVERY draw."
         ),
         "confound_note": (
-            "at FIXED grid resolution (16 cells) traveller count and per-cell occupancy density are "
-            "deliberately coupled; the vanishing advantage is a density / asymptotic-sufficiency effect "
-            "(the shared transition model becomes sufficient as data-per-cell grows), not a count-intrinsic law. "
-            "It is resolution-dependent (a finer grid delays the onset) but NOT a fixed-box artifact: a "
-            "constant-anchor-density (box scaled with sqrt(N)) check still vanishes at scale."
+            "The grid resolution stays fixed as traveller count varies. The number of observations per "
+            "cell changes with the count, so the sweep cannot isolate a traveller-count effect."
         ),
         "verdict": verdict,
         "boundary": "synthetic-only; fair-frontier regime map, not oracle-beating or operational",

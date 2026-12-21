@@ -157,7 +157,9 @@ def build_model_gate_matrix(
                     sequence.get("best_model", "unavailable"),
                     sequence.get("best_mean_predictive_loss"),
                     sequence.get("pymdp_performance_gate", "unavailable"),
-                    "best prequential next-cell null",
+                    "minimum next-cell loss on non-first reports, with model-specific context",
+                    prediction_target=sequence.get("prediction_target"),
+                    n_scored_steps=sequence.get("n_scored_steps"),
                 ),
                 _matrix_row(
                     lane,
@@ -184,10 +186,12 @@ def build_model_gate_matrix(
                     lane,
                     "factorial_pymdp_latent_modes",
                     factorial.get("status", "unavailable"),
-                    factorial.get("best_model", "unavailable"),
+                    "factorial_pymdp" if _completed(factorial) else "unavailable",
                     factorial.get("factorial_pymdp_mean_predictive_loss"),
                     factorial.get("performance_gate", "unavailable"),
-                    "factorial mean next-observation loss vs single-factor pymdp",
+                    "factorial joint report loss on all reports",
+                    prediction_target=factorial.get("prediction_target"),
+                    n_scored_steps=factorial.get("n_scored_steps"),
                 ),
             ]
         )
@@ -235,6 +239,9 @@ def _matrix_row(
     primary_metric: object,
     verdict: object,
     metric_role: str,
+    *,
+    prediction_target: object = None,
+    n_scored_steps: object = None,
 ) -> dict[str, object]:
     return {
         "lane": lane,
@@ -245,6 +252,8 @@ def _matrix_row(
         if isinstance(primary_metric, int | float)
         else None,
         "metric_role": metric_role,
+        "prediction_target": prediction_target,
+        "n_scored_steps": n_scored_steps,
         "verdict": str(verdict),
     }
 
@@ -264,6 +273,8 @@ def _factorial_summary(payload: dict[str, object]) -> dict[str, object]:
         "status": payload.get("status", "unavailable"),
         "performance_gate": payload.get("performance_gate", "unavailable"),
         "best_model": payload.get("best_model", "unavailable"),
+        "prediction_target": payload.get("prediction_target"),
+        "n_scored_steps": payload.get("n_scored_steps"),
         "factorial_pymdp_mean_predictive_loss": metrics.get(
             "factorial_pymdp_mean_predictive_loss",
             payload.get("factorial_pymdp_mean_predictive_loss", "unavailable"),
