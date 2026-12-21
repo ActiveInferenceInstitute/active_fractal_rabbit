@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import math
 
 from .artifact_checks import _expect, _flag, _number, _require
@@ -101,9 +102,11 @@ def _check_holdout(row: dict, data: dict, *, exact: bool, regime: bool) -> None:
         if "n_travellers" in source:
             total = source["n_travellers"]
             _require(type(total) is int and count < total, "invalid training partition")
-    locked = exact and (
-        "schema" in data or "n_travellers" in params or "protocol" in provenance
-    )
+    # Earlier full leaderboards also declared exact traveller IDs and counts.
+    locked = (
+        exact
+        and ("schema" in data or "n_travellers" in params or "protocol" in provenance)
+    ) or ("leaderboard_rows" in data and "split" in provenance)
     if not locked and "split" not in provenance:
         return
     from .sota_benchmark import _locked_holdout_size
@@ -185,6 +188,109 @@ def _replay_split(row: dict, params: dict, split: dict, *, regime: bool) -> None
     _expect(split, holdout_traveller_ids=sorted(ids))
 
 
+def _check_retained_reports(name: str, row: dict, params: dict) -> None:
+    """Recount the reports that prime and score each diagnostic traveller."""
+    from .sota_stressors import (
+        DEFAULT_REPORTING_GAP_MIN_KEEP,
+        DIAGNOSTIC_CELL_SPECS,
+        _diagnostic_profile,
+    )
+
+    profile, seed, noise = DIAGNOSTIC_CELL_SPECS[name]
+    _, budget, _ = _diagnostic_profile(profile)
+    provenance = row["provenance"]
+    split = provenance["split"]
+    meta = split["lane_metadata"]
+    for record in (meta, row["definition"]):
+        _expect(record, profile=profile, generator_seed=seed, noise_seed=noise)
+    _expect(
+        meta,
+        lane_id=name,
+        n_reports_before_thinning_per_traveller=budget,
+        spatial_bins=params["spatial_bins"],
+        draw_identity=f"{profile}:{seed}",
+    )
+    # Only the two missingness profiles thin reports. The other generators
+    # retain the full per-traveller budget.
+    minimum = budget
+    if profile in {"reporting_gap", "high_motion"}:
+        minimum = DEFAULT_REPORTING_GAP_MIN_KEEP
+        _expect(meta, min_keep_per_traveller=minimum)
+    reports = meta["retained_reports_per_traveller"]
+    _require(
+        isinstance(reports, dict)
+        and set(reports) == {str(i) for i in range(split["n_travellers"])}
+        and all(type(n) is int and minimum <= n <= budget for n in reports.values()),
+        "inconsistent retained traveller reports",
+    )
+    held = [reports[str(i)] for i in split["holdout_traveller_ids"]]
+    total = sum(reports.values())
+    _expect(split, n_train_steps=total - sum(held), n_holdout_steps=sum(held))
+    # A first observation alone cannot contribute a paired prediction.
+    _expect(row, n_holdout_travellers=sum(n > 1 for n in held))
+    _expect(provenance, n_scored_steps=sum(n - 1 for n in held))
+    _expect(row["bounded_m10_analyses"], source_rows=total)
+
+
+def _check_leaderboard(data: dict, *, regime: bool) -> None:
+    """Bind one score per candidate and split to both declared table formats."""
+    from .sota_program_harness import (
+        CANDIDATE_FAMILIES,
+        SOTA_PROGRAM_LEADERBOARD_HEADER,
+        leaderboard_csv_bytes,
+    )
+
+    if regime:
+        from .aif_regime_search import AIF_REGIME_SEARCH_HEADER
+
+        columns = AIF_REGIME_SEARCH_HEADER
+        samples = {
+            (r["regime_id"], r["realization_seed"]): r
+            for r in data["realization_summaries"]
+        }
+    else:
+        columns = SOTA_PROGRAM_LEADERBOARD_HEADER
+        samples = data["diagnostic_lanes"]
+        _expect(
+            data,
+            candidate_count=len(CANDIDATE_FAMILIES),
+            row_count=len(samples) * len(CANDIDATE_FAMILIES),
+        )
+    _expect(data, leaderboard_columns=columns)
+    board = data["leaderboard_rows"]
+    _require(isinstance(board, list), "invalid candidate leaderboard")
+    missing = {(key, candidate) for key in samples for candidate in CANDIDATE_FAMILIES}
+    for item in board:
+        _require(
+            isinstance(item, dict) and set(item) == set(columns),
+            "invalid leaderboard columns",
+        )
+        key = (item["regime_id"], item["realization_seed"]) if regime else item["lane"]
+        identity = (key, item["candidate"])
+        _require(identity in missing, "unknown or duplicate candidate on a split")
+        missing.remove(identity)
+        sample = samples[key]
+        _expect(item, locked_split_scored=True)
+        if regime:
+            _expect(
+                item,
+                train_only_transition=True,
+                realization_seed=sample["realization_seed"],
+                n_travellers=sample["n_travellers"],
+                split_seed=sample["split_seed"],
+                noise_seed=sample["noise_seed"],
+            )
+        else:
+            _expect(item, n_scored_steps=sample["provenance"]["n_scored_steps"])
+    _require(not missing, "incomplete candidate leaderboard")
+    if "leaderboard_csv_sha256" in data:
+        projected = leaderboard_csv_bytes(board, columns)
+        _require(
+            hashlib.sha256(projected).hexdigest() == data["leaderboard_csv_sha256"],
+            "diagnostic CSV disagrees with the candidate leaderboard",
+        )
+
+
 def _measurement(
     row: dict, data: dict, *, exact: bool, regime: bool
 ) -> tuple[float, float, float, float]:
@@ -248,6 +354,7 @@ def validate_lanes(data: dict, *, diagnostic: bool = False) -> None:
     exact = _exact_producer(data)
     if exact and diagnostic:
         _expect(params, diagnostic=True, canonical=False, expected_cell_count=len(ids))
+    check_samples = diagnostic and (exact or "leaderboard_rows" in data)
     passed = []
     for name in ids:
         row = rows[name]
@@ -256,6 +363,10 @@ def validate_lanes(data: dict, *, diagnostic: bool = False) -> None:
         _expect(row, aif_beats_strongest_fair=clears)
         safe = _flag(row, "leakage_floor_ok") if "leakage_floor_ok" in row else True
         passed.append(clears and safe)
+        if check_samples:
+            _check_retained_reports(name, row, params)
+    if check_samples:
+        _check_leaderboard(data, regime=False)
     if exact or "gate_clears" in data:
         _expect(data, gate_clears=all(passed))
     if exact:
@@ -446,6 +557,8 @@ def validate_regimes(data: dict, *, diagnostic: bool = False) -> None:
             exact=exact,
             complete=diagnostic or "canonical" in params or "schema" in data,
         )
+    if exact or "leaderboard_rows" in data:
+        _check_leaderboard(data, regime=True)
     if (exact and not diagnostic) or "gate_clears" in data:
         cleared = [summaries[name] for name in ids if summaries[name]["gate_clears"]]
         _expect(data, gate_clears=bool(cleared), cleared_regime_count=len(cleared))
