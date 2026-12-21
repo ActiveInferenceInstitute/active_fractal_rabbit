@@ -54,7 +54,7 @@ SUMMARY_FILES = {
 
 
 def _source_paths(run_name: str | Path) -> dict[str, str]:
-    """Use the actual project-relative run directory, or a legacy default run ID."""
+    """Accept a project-relative run directory or a default run ID."""
     run = (
         run_name.as_posix() if isinstance(run_name, Path) else f"output/runs/{run_name}"
     )
