@@ -279,3 +279,100 @@ def test_study_report_separates_duplicate_runs_from_incomplete_audit(
     assert latest["status"] == "partial_repeats_unavailable"
     assert not latest["all_required_completed"]
     assert latest["unavailable_count"] == 1
+
+
+@pytest.mark.parametrize("line_ending", [b"\n", b"\r\n"])
+def test_shipped_small_fixture_cannot_count_as_external_repeat(
+    repo_sandbox, line_ending
+):
+    from study_fixtures import fair_inputs
+    from active_fractal_rabbit.fractalrabbit import parse_waypoint_csv, waypoint_sha256
+    from active_fractal_rabbit.robustness import summarize_variance_bands
+    from active_fractal_rabbit.study_checks import _privacy
+
+    _, sources = fair_inputs(repo_sandbox)
+    small = repo_sandbox / "data/fixtures/fractalrabbit_sample.csv"
+    generation = VarianceGeneration("external", 2)
+    records = {}
+    for index, source in enumerate((small, next(iter(sources.values()))), 1):
+        name = f"variance_realization_{index}"
+        path = repo_sandbox / "output/runs" / name / "observations.csv"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(
+            line_ending.join(source.read_bytes().splitlines()) + line_ending
+        )
+        sha, parsed = file_sha256(path), waypoint_sha256(parse_waypoint_csv(path))
+        generation.sources[name] = path, sha
+        generation.observations_sha256[name] = parsed
+        records[name] = dict(sha256=sha, observations_sha256=parsed)
+    audit = privacy_utility_frontier_repeats(
+        repo_sandbox / "configs/default.yaml",
+        generation=generation,
+        grid_regimes=(4, 2),
+        n_shuffle=2,
+    )
+    variance = dict(
+        summarize_variance_bands([{"value": 0.0}, {"value": 0.0}]),
+        execution=generation.execution,
+        generation_id=generation.generation_id,
+        observation_sources=records,
+    )
+    _privacy(audit, variance)
+    assert audit["producer_bound_count"] == 2
+    assert audit["distinct_draws"] == 3
+    assert not audit["distinct_current_repeats"]
+    assert not audit["can_claim_graceful_repeated_tradeoff"]
+    assert not audit["can_claim_min_collection_replicates"]
+    assert audit["distinct_nonfixture_inputs"] == 1
+    audit["distinct_current_repeats"] = True
+    with pytest.raises(ValueError, match="distinct_current_repeats"):
+        _privacy(audit, variance)
+
+
+@pytest.mark.parametrize(
+    "utility,risk",
+    [
+        (0.0999994, 0.125),
+        (0.0999996, 0.125),
+        (0.1, 0.125),
+        (0.125, 0.1999996),
+        (0.125, 0.2),
+        (0.125, 0.2000004),
+    ],
+)
+def test_frontier_thresholds_use_producer_precision(
+    repo_sandbox, monkeypatch, utility, risk
+):
+    """Inject mathematical endpoints only. No empirical measurement is inferred."""
+    from active_fractal_rabbit import privacy_utility_frontier as producer
+    from active_fractal_rabbit.synthetic_task_utility_privacy import (
+        synthetic_task_utility_privacy,
+    )
+    from active_fractal_rabbit.study_checks import _grid_decisions
+
+    config = repo_sandbox / "configs/default.yaml"
+    path = repo_sandbox / "data/fixtures/fractalrabbit_sample_large.csv"
+    monkeypatch.setattr(producer, "_best_loss_nats", lambda *args: 0.0)
+    monkeypatch.setattr(producer, "_resolved_bits", lambda *args: utility)
+    monkeypatch.setattr(
+        producer, "_shuffle_floor_resolved_bits", lambda *args, **kwargs: (0.0, 0.0)
+    )
+    monkeypatch.setattr(producer, "event_uniqueness", lambda *args: risk)
+    result = producer.privacy_utility_frontier(config, path, grid_regimes=(4, 2))
+    runs = repo_sandbox / "output/runs"
+    runs.mkdir(parents=True, exist_ok=True)
+    (runs / "privacy_utility_frontier.json").write_text(json.dumps(result))
+    gate = synthetic_task_utility_privacy(repo_sandbox)
+    audit = privacy_utility_frontier_repeats(
+        config, realization_count=1, grid_regimes=(4, 2), n_shuffle=2
+    )
+    repeat = audit["rows"][0]
+    _grid_decisions(repeat, [4, 2])
+    expected = utility >= 0.1 and risk < 0.2
+    assert result["min_collection_operating_point"]["found"] is expected
+    assert repeat["min_collection_found"] is expected
+    assert repeat["finest_excess_utility_bits"] == utility
+    assert repeat["finest_reid_event_uniqueness"] == risk
+    assert audit["ranges"]["finest_excess_utility_bits"]["max"] == utility
+    assert gate["joint_operating_point_count"] == 2 * int(expected)
+    assert all(row["release_utility_claim_allowed"] is expected for row in gate["rows"])

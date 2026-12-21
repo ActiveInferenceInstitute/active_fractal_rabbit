@@ -94,15 +94,19 @@ expected draw count against the variance file. For each completed repeat
 it checks the file digest and the digest of the parsed waypoint rows.
 Changing number formatting or line endings cannot create a new draw.
 The repeated criteria require at least two current simulator results,
-all distinct from the fixture and one another. A standalone replay can
-score files without establishing a current producer. Distinct observations
+all distinct from the configured fixture, both distributed samples and one
+another. The producer records those exclusions using the parsed observations.
+A standalone replay can score files without establishing a current producer.
+Distinct observations
 alone leave statistical independence unknown.
 
 The joint test requires both excess utility and event uniqueness to stay
 level or fall at every coarsening step. The reader checks the measurements
 at each grid, including intermediate steps. The minimum-collection criterion is
-separate. Event uniqueness is a synthetic risk indicator and cannot
-establish privacy protection for people.
+separate. It includes the utility floor and excludes the risk ceiling.
+Both comparisons use the unrounded measurements, so a value shown at the
+cutoff can fall on either side. Event uniqueness is a synthetic risk indicator
+and cannot establish privacy protection for people.
 
 ### Are the prediction targets comparable?
 
