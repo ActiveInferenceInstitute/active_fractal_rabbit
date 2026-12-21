@@ -192,7 +192,9 @@
   const draws = get("draws");
   function inspectDraw(row, b, id) {
     pressed(draws, b);
-    text("draw-id", id + (row.duplicate_of_canonical ? " · Fixture copy" : ""));
+    const copy = row.duplicate_of_canonical ? " · Fixture copy"
+      : row.duplicate_of ? " · Copy of " + human(row.duplicate_of) : "";
+    text("draw-id", id + copy);
     const tradeoff = get("tradeoff");
     tradeoff.replaceChildren();
     if (row.status !== "completed") {
@@ -207,6 +209,7 @@
   }
   text("privacy-lead", audit.n_graceful_degradation + " of " + audit.completed_count +
     " completed inputs satisfy both trends. " + audit.distinct_draws + " distinct inputs, " +
+    audit.distinct_variance_inputs + " distinct from the fixture, " +
     audit.unavailable_count + " unavailable. " + (audit.can_claim_graceful_repeated_tradeoff
       ? "The repeated trade-off criterion clears." : "The repeated trade-off criterion fails."));
   draws.append(group("div", "rowhead", el("span", "Input"), el("span", "Utility"), el("span", "Risk")));
@@ -215,7 +218,7 @@
     const complete = r.status === "completed";
     const utility = complete ? mark(r.utility_monotone_decreasing) : "—";
     const risk = complete ? mark(r.risk_monotone_decreasing) : "—";
-    const b = group("button", "", el("span", id + (r.duplicate_of_canonical ? " (copy)" : "")),
+    const b = group("button", "", el("span", id + (r.duplicate_of ? " (copy)" : "")),
       el("span", utility), el("span", risk));
     b.setAttribute("aria-label", b.firstChild.textContent + (complete
       ? ", utility " + utility + ", risk " + risk : ", unavailable"));
@@ -236,7 +239,8 @@
   for (const target of new Set(models.models.map(r => r.prediction_target))) {
     const rows = models.models.filter(r => r.prediction_target === target);
     get("inventory").append(el("h3", human(target)), table(["Model", "Steps", "Loss"],
-      rows.map(r => [displayNames[r.model] || human(r.model), number(r.n_scored_steps), fmt(r.mean_predictive_loss, 4)])));
+      rows.map(r => [displayNames[r.model] || human(r.model), number(r.n_scored_steps),
+        r.implemented && Number.isFinite(r.mean_predictive_loss) ? fmt(r.mean_predictive_loss, 4) : "Unavailable"])));
   }
   text("coverage", "Of " + number(models.n_scored_steps) + " factorial steps, " +
     number(models.validated) + " have direct VFE evaluations and " + number(models.proxy) +

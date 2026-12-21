@@ -674,6 +674,72 @@ def test_review_does_not_silently_drop_comparators(portable, missing):
         load_checked_study(portable)
 
 
+def test_review_retains_unavailable_models_from_producer(portable):
+    from active_fractal_rabbit.factorial_pymdp import _model_rows
+
+    data = _read(portable, FACTORIAL)
+    data["model_rows"] = _model_rows(
+        data["metrics"],
+        {},
+        data["performance_gate"],
+        tuple(data["single_factor_observation_modalities"]),
+    )
+    _write(portable, FACTORIAL, data)
+    html, payload = _embedded_review(
+        review_study(portable, portable / "unavailable.html")
+    )
+    inventory = {row["model"]: row for row in payload["factorial"]["models"]}
+    assert len(inventory) == len(data["model_rows"]) == 6
+    assert not inventory["single_factor_pymdp"]["implemented"]
+    assert inventory["reference_filter"]["implemented"]
+    for name in ("single_factor_pymdp", "reference_filter"):
+        assert inventory[name]["mean_predictive_loss"] is None
+        assert inventory[name]["n_scored_steps"] is None
+    assert "Unavailable" in html
+
+
+@pytest.mark.parametrize("name", ["single_factor_pymdp", "reference_filter"])
+def test_implemented_flag_cannot_hide_measured_reference_loss(portable, name):
+    data = _read(portable, FACTORIAL)
+    row = next(row for row in data["model_rows"] if row["model"] == name)
+    row.update(mean_predictive_loss=1.0, n_scored_steps=4, implemented=False)
+    _write(portable, FACTORIAL, data)
+    with pytest.raises(ValueError, match="implemented"):
+        load_checked_study(portable)
+
+
+def test_review_excludes_unrecognized_fields_at_each_nested_level(portable):
+    marker = "nested_metadata_should_stay_local"
+    for source, paths in [
+        (LEDGER, [("comparisons", 0)]),
+        (
+            INTEGRITY,
+            [
+                ("per_mode", "teleport", "0.1667"),
+                ("structure_null", "drift"),
+                ("power_check",),
+                ("clean_fit_sensitivity",),
+                ("clean_fit_sensitivity", "per_mode", "drift", "0.1667"),
+            ],
+        ),
+        (BRIER, [("gap_filling",), ("location_blind_limit",)]),
+        (PRIVACY, [("rows", 1)]),
+        (FACTORIAL, [("model_rows", 1)]),
+    ]:
+        data = _read(portable, source)
+        for path in paths:
+            obj = data
+            for key in path:
+                obj = obj[key]
+            obj["extra_metadata"] = {"local_path": marker}
+        _write(portable, source, data)
+    output = review_study(portable, portable / "filtered.html")
+    html, payload = _embedded_review(output)
+    assert marker not in html
+    assert marker not in json.dumps(payload)
+    review_study(portable, output, verify_only=True)
+
+
 def test_portable_review_does_not_label_unknown_groups_as_primary(portable):
     data = _read(portable, LEDGER)
     row = data["comparisons"][0]
