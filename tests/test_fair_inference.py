@@ -337,3 +337,110 @@ def test_unverified_paths_cannot_promote_even_if_all_controls_agree(tmp_path):
     assert one["can_promote_beyond_fixture_language"] is False
     embedded = run_and_write_fair_inference(config, tmp_path / "fair.json", paths)
     assert json.loads(embedded.read_text())["external_realizations"] == result
+
+
+def test_external_realization_positions_match_the_declared_roster(repo_sandbox):
+    generation, paths = fair_inputs(repo_sandbox)
+
+    def manifest(items):
+        return fair_external_realization_manifest(
+            repo_sandbox / "configs/default.yaml",
+            current_external_observations=items,
+            generation=generation,
+        )
+
+    ordered = list(paths.values())
+    positive = manifest(paths)
+    assert positive["can_promote_beyond_fixture_language"] is True
+    assert manifest(ordered) == positive
+    assert manifest(tuple(ordered)) == positive
+    for extra in (ordered[0], repo_sandbox / "absent.csv", None):
+        assert (
+            manifest(dict(paths, extra=extra))["can_promote_beyond_fixture_language"]
+            is False
+        )
+        with pytest.raises(ValueError, match="positional"):
+            manifest([*ordered, extra])
+    with pytest.raises(ValueError, match="positional"):
+        manifest(ordered[:-1])
+    # Partial named records remain available to report missing repetitions.
+    partial = manifest(dict(list(paths.items())[:-1]))
+    assert partial["unavailable_count"] == 1
+    assert partial["can_promote_beyond_fixture_language"] is False
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "xy",
+        "parameters",
+        "xy_link",
+        "parameters_link",
+        "xy_mismatch",
+        "parameters_mismatch",
+        "snapshot",
+        "receipt",
+        "embedded",
+    ],
+)
+def test_promoted_external_rows_require_distinct_originals_and_unique_json(
+    repo_sandbox, mutation
+):
+    from active_fractal_rabbit.fractalrabbit import file_sha256
+    from active_fractal_rabbit.challenge_pack import _verify_fair_promotion
+
+    generation, paths = fair_inputs(repo_sandbox)
+
+    def manifest():
+        return fair_external_realization_manifest(
+            repo_sandbox / "configs/default.yaml",
+            current_external_observations=paths,
+            generation=generation,
+        )
+
+    def duplicate(path, key):
+        path.write_bytes(b'{"' + key.encode() + b'":"other",' + path.read_bytes()[1:])
+
+    valid = manifest()
+    assert valid["can_promote_beyond_fixture_language"] is True
+    embedded = repo_sandbox / "output/runs/fair_inference.json"
+    embedded.write_text(json.dumps({"external_realizations": valid}))
+    _verify_fair_promotion(repo_sandbox, valid)
+    run = paths["pinned_external_repeat_1"].parent
+    receipt = run / "provenance_manifest.json"
+    data = json.loads(receipt.read_bytes())
+    if mutation == "embedded":
+        duplicate(embedded, "external_realizations")
+    elif mutation == "receipt":
+        duplicate(receipt, "run_id")
+    elif mutation == "snapshot":
+        snapshot = run / "config_snapshot.json"
+        duplicate(snapshot, "study_generation_id")
+        data["artifact_sha256"]["config_snapshot"] = file_sha256(snapshot)
+        receipt.write_text(json.dumps(data))
+    else:
+        kind = mutation.removesuffix("_link").removesuffix("_mismatch")
+        published = run / ("observations.csv" if kind == "xy" else "parameters.csv")
+        key = f"{kind}_path"
+        raw = Path(data["observation_bundle"][key])
+        assert not raw.samefile(published)
+        raw.unlink()
+        if mutation.endswith("_link"):
+            raw.hardlink_to(published)
+        else:
+            replacement = published
+            if mutation.endswith("_mismatch"):
+                replacement = run / (
+                    "otherXY.csv" if kind == "xy" else "other-parameters.csv"
+                )
+                replacement.write_bytes(published.read_bytes())
+            data["observation_bundle"][key] = str(replacement)
+            if kind == "xy":
+                data["source_csv"] = str(replacement)
+        receipt.write_text(json.dumps(data))
+    if mutation != "embedded":
+        changed = manifest()
+        assert changed["all_required_producers_verified"] is False
+        assert changed["can_promote_beyond_fixture_language"] is False
+    with pytest.raises(ValueError, match="fair.*promotion"):
+        _verify_fair_promotion(repo_sandbox, valid)

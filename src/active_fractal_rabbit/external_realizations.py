@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 from uuid import UUID, uuid4
 
+from .artifact_checks import _unique_object
 from .config import derived_run, load_config, parameter_rows
 from .fractalrabbit import file_sha256, parse_waypoint_csv, waypoint_sha256
 from .observation_sources import resolve_observations_path
@@ -96,7 +97,7 @@ def verified_source(
     receipt_sha = _digest(receipt)
     if path != resolve_observations_path(expected) or _digest(path) != input_sha256:
         raise ValueError("observations do not match the selected producer")
-    producer = json.loads(receipt.read_bytes())
+    producer = json.loads(receipt.read_bytes(), object_pairs_hook=_unique_object)
     bundle = producer["observation_bundle"]
     pin = expected.fractalrabbit.upstream_commit
     if (
@@ -120,15 +121,32 @@ def verified_source(
             or _digest(member) != producer["artifact_sha256"][name]
         ):
             raise ValueError(f"mismatched producer artifact: {name}")
-    for name, digest in (("xy", input_sha256), ("parameters", _digest(parameters))):
+    # The simulator originals and the scored copies must be independently
+    # readable. Equal hashes alone also accept the same file under two names.
+    # FractalRabbitRunner publishes both originals under one invocation prefix.
+    raw = Path(bundle["xy_path"])
+    invocation = raw.name.removeprefix(
+        f"{expected.fractalrabbit.output_prefix}-"
+    ).removesuffix("XY.csv")
+    prefix = f"{expected.fractalrabbit.output_prefix}-{UUID(invocation).hex}"
+    if (
+        raw.name != f"{prefix}XY.csv"
+        or Path(bundle["parameters_path"]).name != f"{prefix}-parameters.csv"
+    ):
+        raise ValueError("unpaired simulator originals")
+    for name, published, digest in (
+        ("xy", path, input_sha256),
+        ("parameters", parameters, _digest(parameters)),
+    ):
         original = Path(bundle[f"{name}_path"])
         if (
             original.parent != output
             or bundle[f"{name}_sha256"] != digest
             or _digest(original) != digest
+            or original.samefile(published)
         ):
             raise ValueError(f"mismatched simulator input: {name}")
-    cfg = json.loads(snapshot.read_bytes())
+    cfg = json.loads(snapshot.read_bytes(), object_pairs_hook=_unique_object)
     fr = cfg["fractalrabbit"]
     with parameters.open(newline="", encoding="utf-8") as stream:
         rows = [tuple(row) for row in csv.reader(stream)]
