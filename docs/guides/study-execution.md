@@ -68,6 +68,18 @@ identify their observations, metrics and provenance manifest. Stages that
 return no reportable values have an empty result. Consult the named artifacts
 for scientific results and gate decisions.
 
+A stage records the file as it stood when that stage finished. For example,
+the larger-sample check subsequently adds `larger_sample_confirmation` to
+`spatial_resolution_frontier.json`. The first digest covers the original
+frontier. The final release manifest covers the enriched file.
+
+When a simulator draw completes, the driver checks its observation file
+against the SHA-256 digest in the producer's in-memory receipt. It repeats
+this check before passing the file to observation analyses, forward gates
+or fair comparisons, including the configured repeats. A missing, replaced
+or symlinked file stops the study. Fixture fallback is reserved for runs
+without a completed simulator draw.
+
 | Report status | Interpretation |
 | --- | --- |
 | `running` | The latest checkpoint has no terminal result. A hard stop can leave this status behind. |

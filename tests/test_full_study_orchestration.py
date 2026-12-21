@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 
 from active_fractal_rabbit import study as full_study
-from active_fractal_rabbit.types import PipelineResult
+from study_fixtures import external_result
 
 
 def test_external_lane_unavailable_policy_blocks_final_both_run() -> None:
@@ -54,17 +53,12 @@ def test_external_only_stops_before_fixture_publication(
         assert path == config_path
         runs.append(run_config.run_id)
         output = run_config.output_dir
-        return PipelineResult(
-            run_config.run_id,
-            path,
-            output,
-            output / "observations.csv",
-            {},
-            None,
-            (),
-            {},
-            {},
+        output.mkdir(parents=True, exist_ok=True)
+        observations = output / "observations.csv"
+        observations.write_bytes(
+            (repo_sandbox / "data/fixtures/fractalrabbit_sample.csv").read_bytes()
         )
+        return external_result(observations, run_id=run_config.run_id, config_path=path)
 
     monkeypatch.setattr(full_study, "run_pipeline", record_run)
     monkeypatch.setattr(full_study, "run_replicated_sensitivity", sweeps.append)
@@ -98,9 +92,7 @@ def test_scope23_contract_external_path_uses_completed_result_only(
     current = tmp_path / "owned/current/observations.csv"
     current.parent.mkdir(parents=True)
     current.write_text("current")
-    result = PipelineResult(
-        "custom", Path("external.yaml"), current.parent, current, {}, None, (), {}, {}
-    )
+    result = external_result(current)
     assert full_study._external_observations_path(result).read_text() == "current"
     unavailable = full_study._external_observations_path(None)
     assert unavailable != stale
