@@ -392,7 +392,9 @@ def _model_comparison_under_noise(
             ax.text(
                 float(r["mean_loss"]),
                 yi + 0.30,
-                "  #1 point estimate",
+                "  Shared first place"
+                if len(summary.get("leader_methods", [])) > 1
+                else "  #1 point estimate",
                 va="bottom",
                 ha="left",
                 fontsize=SMALL_LABEL_FONT_SIZE,
