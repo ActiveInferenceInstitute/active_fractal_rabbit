@@ -141,7 +141,7 @@ def _external_unavailable_exit_code(
 
 
 def _external_observations_path(external_result: PipelineResult | None) -> Path:
-    """Only a study without a completed draw may select fixture fallback."""
+    """Use the configured fixture only when no simulator draw completed."""
     if external_result is not None:
         path = external_result.observations_path
         metadata = external_result.metadata

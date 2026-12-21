@@ -77,8 +77,8 @@ When a simulator draw completes, the driver checks its observation file
 against the SHA-256 digest in the producer's in-memory receipt. It repeats
 this check before passing the file to observation analyses, forward gates
 or fair comparisons, including the configured repeats. A missing, replaced
-or symlinked file stops the study. Fixture fallback is reserved for runs
-without a completed simulator draw.
+or symlinked file stops the study. Only runs without a completed simulator
+draw can use the configured fixture instead.
 
 | Report status | Interpretation |
 | --- | --- |
