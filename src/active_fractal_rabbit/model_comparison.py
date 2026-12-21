@@ -110,6 +110,15 @@ def build_model_comparison(
     gate = json.loads(
         gate_path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object
     )
+    from .score_checks import declares_scores
+
+    if declares_scores(gate):
+        from .comparison_checks import validate_lanes
+
+        try:
+            validate_lanes(gate)
+        except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+            raise ModelComparisonError(f"inconsistent program scores: {exc}") from exc
     lanes = gate.get("lanes", {})
     if lane not in lanes:
         raise ModelComparisonError(f"lane {lane!r} not in sota_program_gate.json")
