@@ -431,8 +431,12 @@ def _synthetic_task_utility_privacy(
         rows, key=lambda row: int(row.get("spatial_bins", 0)), reverse=True
     )
     y = np.arange(len(ordered))
-    utility = [float(row.get("predictive_utility_bits", 0.0)) for row in ordered]
-    risk = [float(row.get("reid_event_uniqueness", 0.0)) for row in ordered]
+    utility = np.asarray(
+        [row.get("predictive_utility_bits") for row in ordered], dtype=float
+    )
+    risk = np.asarray(
+        [row.get("reid_event_uniqueness") for row in ordered], dtype=float
+    )
     labels = [str(row.get("regime", "?")).replace("grid_", "") for row in ordered]
     utility_floor = float(summary.get("utility_floor_bits", 0.10))
     risk_ceiling = float(summary.get("reid_risk_ceiling", 0.20))
@@ -448,7 +452,10 @@ def _synthetic_task_utility_privacy(
         lw=1.2,
         label=f"utility floor={utility_floor:.2g} bits",
     )
-    ax_u.set_xlim(0, max(utility + [utility_floor]) * 1.25)
+    ax_u.set_xlim(
+        float(np.nanmin(np.r_[utility, 0.0])) * 1.1,
+        float(np.nanmax(np.r_[utility, utility_floor])) * 1.25,
+    )
     ax_u.set_xlabel("predictive utility (bits)", fontsize=METRIC_FONT_SIZE)
     ax_u.set_yticks(y)
     ax_u.set_yticklabels(labels, fontsize=TICK_FONT_SIZE)
@@ -468,7 +475,8 @@ def _synthetic_task_utility_privacy(
         lw=1.2,
         label=f"risk ceiling={risk_ceiling:.2g}",
     )
-    ax_r.set_xlim(0, max(risk + [risk_ceiling]) * 1.25)
+    risk_max = float(np.nanmax(np.r_[risk, risk_ceiling]))
+    ax_r.set_xlim(0, risk_max * 1.25)
     ax_r.set_xlabel(
         f"re-id event uniqueness\n(fraction, ceiling={risk_ceiling:.2g})",
         fontsize=METRIC_FONT_SIZE,
@@ -479,13 +487,21 @@ def _synthetic_task_utility_privacy(
     allowed_rows = [row for row in ordered if row.get("release_utility_claim_allowed")]
     # Per-row joint-gate verdict, in the right margin beside each risk bar (the
     # figure's core content); white backing + high zorder keep it un-occluded.
-    label_x = max(risk + [risk_ceiling]) * 1.30
+    label_x = risk_max * 1.30
     for yi, row in zip(y, ordered):
         row_allowed = bool(row.get("release_utility_claim_allowed"))
+        if not np.isfinite(utility[yi]) or not np.isfinite(risk[yi]):
+            verdict = "measurement unavailable"
+        elif not row.get("passes_utility_floor"):
+            verdict = "below utility floor"
+        elif not row.get("passes_reid_ceiling"):
+            verdict = "risk at or above ceiling"
+        else:
+            verdict = "joint gate clear" if row_allowed else "blocked"
         ax_r.text(
             label_x,
             yi,
-            "joint gate clear" if row_allowed else "blocked (risk > ceiling)",
+            verdict,
             va="center",
             ha="left",
             fontsize=ANNOTATION_FONT_SIZE,
