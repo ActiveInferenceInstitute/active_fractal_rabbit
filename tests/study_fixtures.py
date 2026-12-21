@@ -55,6 +55,7 @@ def external_result(
 def fair_inputs(root: Path, *, change: str = ""):
     """Typed synthetic control files for the fair-ladder reader, never a simulator run."""
     from dataclasses import asdict, replace
+    from uuid import uuid4
     import json
     from active_fractal_rabbit.external_realizations import ExternalGeneration
     from active_fractal_rabbit.fractalrabbit import file_sha256, write_parameter_csv
@@ -67,7 +68,8 @@ def fair_inputs(root: Path, *, change: str = ""):
     for index, (name, cfg) in enumerate(generation.expected().items()):
         run = cfg.output_dir
         run.mkdir(parents=True)
-        raw = run / "test-XY.csv"
+        prefix = f"{cfg.fractalrabbit.output_prefix}-{uuid4().hex}"
+        raw = run / f"{prefix}XY.csv"
         obs = run / "observations.csv"
         paths[name] = obs
         # Shift timestamps uniformly within each test draw. The loss ordering
@@ -90,7 +92,7 @@ def fair_inputs(root: Path, *, change: str = ""):
         params = fr.params
         if index == 1 and change == "parameters":
             params = replace(params, fractal_dimension=1.99)
-        original = write_parameter_csv(params, run / "test-parameters.csv")
+        original = write_parameter_csv(params, run / f"{prefix}-parameters.csv")
         parameters = run / "parameters.csv"
         parameters.write_bytes(original.read_bytes())
         metrics = run / "metrics.json"

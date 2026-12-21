@@ -693,14 +693,20 @@ def _external_observation_path_map(
     if isinstance(current_external_observations, str | Path):
         return {required_realization_ids[0]: Path(current_external_observations)}
     if isinstance(current_external_observations, Mapping):
+        if not all(isinstance(name, str) for name in current_external_observations):
+            raise ValueError("expected named external realization IDs")
         return {
-            str(realization_id): Path(path) if path is not None else None
+            realization_id: Path(path) if path is not None else None
             for realization_id, path in current_external_observations.items()
         }
+    # A sequence assigns every position, including missing values. Named
+    # records can instead omit unavailable realizations.
+    if len(current_external_observations) != len(required_realization_ids):
+        raise ValueError("expected one positional input per required realization")
     return {
         realization_id: Path(path) if path is not None else None
         for realization_id, path in zip(
-            required_realization_ids, current_external_observations
+            required_realization_ids, current_external_observations, strict=True
         )
     }
 
