@@ -118,6 +118,50 @@ def test_modified_assets_and_unrelated_files_preserved(sample, tmp_path):
         verify_explorer(directory)
 
 
+def test_self_consistent_but_empty_views_cannot_be_verified(tmp_path):
+    data = {
+        "schema": "rabbit-explorer/v1",
+        "replay": {"travellers": []},
+        "trial": {"lanes": []},
+    }
+    for name, content in _files(data).items():
+        (tmp_path / name).write_bytes(content)
+    with pytest.raises(ValueError, match="Invalid explorer snapshot"):
+        verify_explorer(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "keys",
+    [
+        ("replay", "bounds_km"),
+        ("replay", "travellers", 0, "reports"),
+        ("replay", "modes", "withheld", "mean_loss"),
+        ("replay", "travellers", 0, "reports", 0, "visible", "p"),
+        ("projection", "logits"),
+        ("projection", "decisions"),
+        ("projection", "actions"),
+        ("trial", "lanes", 0, "rows"),
+        ("trial", "lanes", 0, "rows", 1, "gain_ci"),
+    ],
+)
+def test_reconstructed_files_must_also_cover_reader_inputs(sample, tmp_path, keys):
+    data = json.loads((sample / "snapshot.json").read_bytes())
+    target = data
+    for key in keys[:-1]:
+        target = target[key]
+    field = keys[-1]
+    if field == "mean_loss":
+        del target[field]
+    elif field == "p":
+        target[field] = [1] * len(target[field])
+    else:
+        target[field] = target[field][:1]
+    for name, content in _files(data).items():
+        (tmp_path / name).write_bytes(content)
+    with pytest.raises(ValueError, match="Invalid explorer snapshot"):
+        verify_explorer(tmp_path)
+
+
 def test_verify_without_running_the_study(sample):
     completed = subprocess.run(
         [
