@@ -35,7 +35,7 @@ TOKEN_RE = re.compile(r"\{\{([A-Z][A-Z0-9_]*)\}\}")
 HARDCODED_REF_RE = re.compile(r"\b(Figure|Equation|Table)\s+\d+\b")
 CITATION_RE = re.compile(r"@([A-Za-z][A-Za-z0-9_:-]*)")
 BIB_KEY_RE = re.compile(r"@\w+\{([^,]+),")
-FIGURE_PATH_RE = re.compile(r"\]\(\.\./output/figures/([^)]+\.png)\)")
+FIGURE_PATH_RE = re.compile(r"\]\(\.\./\.\./output/figures/([^)]+\.png)\)")
 XREF_RE = re.compile(r"\[@(fig|eq|tbl|sec):([A-Za-z0-9_-]+)\]")
 LABEL_RE = re.compile(r"\{#(fig|eq|tbl|sec):([A-Za-z0-9_-]+)(?:\s[^}]*)?\}")
 RAW_EQUATION_COUNTER_RE = re.compile(
@@ -263,8 +263,10 @@ def test_manuscript_tokens_citations_and_figure_paths_resolve(repo_sandbox) -> N
 
     assert not missing_tokens
     assert not HARDCODED_REF_RE.search(manuscript)
-    for figure_name in FIGURE_PATH_RE.findall(manuscript):
-        assert (repo_sandbox / "output" / "figures" / figure_name).exists()
+    figure_names = FIGURE_PATH_RE.findall(manuscript)
+    assert figure_names, "expected generated figure links in the manuscript"
+    for figure_name in figure_names:
+        assert (repo_sandbox / "output" / "figures" / figure_name).is_file()
 
     bib_keys = set(
         BIB_KEY_RE.findall(
