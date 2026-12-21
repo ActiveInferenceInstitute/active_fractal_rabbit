@@ -27,7 +27,12 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 
 from .artifact_checks import _expect, _flag, _number, _require, _unique_object
-from .comparison_checks import bootstrap_tail, validate_regimes, validate_lanes
+from .comparison_checks import (
+    bootstrap_tail,
+    check_percentile_signs,
+    validate_lanes,
+    validate_regimes,
+)
 
 MULTIPLICITY_LEDGER_SCHEMA = "active-fractal-rabbit-multiplicity-ledger-v1"
 
@@ -71,6 +76,8 @@ class Comparison:
     # None so an artifact predating the upstream field cannot crash enumeration.
     clustered_ci_high: float | None = None  # sota_lane only
     min_advantage_nats: float | None = None  # aif_regime only
+    exact_interval: bool = False
+    leakage_floor_ok: bool | None = None  # additional lane safety check
 
 
 def holm_adjusted_pvalues(pvalues: list[float]) -> list[float]:
@@ -237,6 +244,8 @@ def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
                     else None
                 ),
                 n_boot=sota_n_boot,
+                exact_interval="comparison_precision" in sota,
+                leakage_floor_ok=lane.get("leakage_floor_ok"),
                 clustered_ci_high=(
                     float(lane["clustered_ci_high"])
                     if "clustered_ci_high" in lane
@@ -342,6 +351,8 @@ def _diagnostic_comparisons(runs: Path, regime: dict, sota: dict) -> list[Compar
                     one_sided_p=_number(lane["one_sided_p"], "one_sided_p", 0, 1),
                     individually_clears=_flag(lane, "aif_beats_strongest_fair"),
                     n_holdout_travellers=int(lane["n_holdout_travellers"]),
+                    exact_interval="comparison_precision" in grid,
+                    leakage_floor_ok=lane.get("leakage_floor_ok"),
                     n_boot=int(run["n_boot"]),
                 )
             )
@@ -412,10 +423,10 @@ def validate_ledger_decisions(data: dict) -> None:
             ),
             "comparison_id and family disagree",
         )
-        if row.get("n_holdout_travellers") is not None:
+        count = row.get("n_holdout_travellers")
+        if count is not None or "interval_precision" in row:
             _require(
-                type(row["n_holdout_travellers"]) is int
-                and row["n_holdout_travellers"] > 0,
+                type(count) is int and count >= 2,
                 "invalid n_holdout_travellers",
             )
         clear = _flag(row, "individually_clears")
@@ -462,11 +473,34 @@ def validate_ledger_decisions(data: dict) -> None:
     if exact:
         _expect(data, probability_precision="producer")
         p = [_number(row["bootstrap_p"], "bootstrap_p", 0, 1) for row in rows]
-        for row, raw in zip(rows, p, strict=True):
+    for row, raw in zip(rows, p, strict=True):
+        if exact:
             _expect(row, uncorrected_p=round(raw, 6))
-            if row.get("n_boot") is not None:
-                bootstrap_tail(raw, row["n_boot"])
-                _expect(row, p_resolution_floor=round(1 / (row["n_boot"] + 1), 6))
+        n_boot = row.get("n_boot")
+        if n_boot is not None:
+            raw = bootstrap_tail(raw, n_boot, exact=exact)
+            if exact:
+                _expect(row, p_resolution_floor=round(1 / (n_boot + 1), 6))
+        # A regime's extremal endpoints and maximum tail can come from
+        # different realizations. Its sign checks belong on the source draws.
+        if row["family"] not in {"sota_lane", "sota_diagnostic"}:
+            continue
+        full_precision = "interval_precision" in row
+        if full_precision:
+            _expect(row, interval_precision="producer")
+            _require(exact and n_boot is not None, "missing exact lane tail")
+            _number(row["clustered_ci_high"], "clustered_ci_high")
+        if n_boot is not None:
+            check_percentile_signs(
+                raw,
+                n_boot,
+                row["clustered_ci_low"],
+                row.get("clustered_ci_high"),
+                exact=full_precision,
+            )
+        if full_precision or {"leakage_floor_ok", "lane_gate_clears"} & row.keys():
+            safe = _flag(row, "leakage_floor_ok")
+            _expect(row, lane_gate_clears=safe and row["individually_clears"])
     # Older portable ledgers have only the joint decisions. If any separate
     # threshold fields are present, require and check the complete set.
     eps = 0.0 if exact else 0.5e-6 + 1e-14
@@ -857,6 +891,13 @@ def build_multiplicity_ledger(
         # min_clustered_ci_low and max_clustered_ci_high come from DIFFERENT realizations, so
         # pairing them would imply a false single-comparison interval.
         if comp.family in {"sota_lane", "sota_diagnostic"}:
+            if comp.exact_interval:
+                rows[-1]["interval_precision"] = "producer"
+            if comp.leakage_floor_ok is not None:
+                rows[-1]["leakage_floor_ok"] = comp.leakage_floor_ok
+                rows[-1]["lane_gate_clears"] = (
+                    comp.individually_clears and comp.leakage_floor_ok
+                )
             rows[-1]["clustered_ci_high"] = (
                 comp.clustered_ci_high if comp.clustered_ci_high is not None else None
             )
@@ -956,6 +997,7 @@ def build_multiplicity_ledger(
         f"comparisons pass their individual gates. Of {n_holm} meeting the Holm "
         f"threshold, {n_holm_survivors} also pass the gate. Of {n_bh} meeting "
         f"the Benjamini–Hochberg threshold, {n_bh_survivors} also pass the gate. "
+        "The program also requires every canonical lane to pass its leakage screen. "
         f"{replication} All measurements concern synthetic data."
     )
 

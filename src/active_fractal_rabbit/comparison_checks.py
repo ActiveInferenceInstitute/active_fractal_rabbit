@@ -34,6 +34,34 @@ def bootstrap_tail(value: float, n_boot: int, *, exact: bool = True) -> float:
     return raw
 
 
+def check_percentile_signs(
+    tail: float,
+    n_boot: int,
+    low: float,
+    high: float | None,
+    *,
+    exact: bool,
+) -> None:
+    """Check the signs possible for one draw's validated bootstrap tail.
+
+    The first k sorted means are nonpositive. Linear interpolation can produce
+    either sign if the two order statistics straddle k. A rounded historical
+    zero cannot distinguish a small positive value from a nonpositive one.
+    """
+    k = round(tail * (n_boot + 1)) - 1
+    for value, numerator in ((low, 1), (high, 39)):
+        if value is None or (not exact and value == 0):
+            continue
+        # The 2.5th and 97.5th percentile positions are (B - 1) times
+        # 1/40 and 39/40 respectively, using zero-based indices.
+        left, remainder = divmod((n_boot - 1) * numerator, 40)
+        right = left + int(remainder != 0)
+        _require(
+            k <= right if value > 0 else k > left,
+            "bootstrap percentile sign contradicts the nonpositive draw count",
+        )
+
+
 def _roster(params: dict, key: str, rows: dict) -> list[str]:
     ids = params[key]
     _require(
@@ -59,20 +87,115 @@ def _exact_producer(data: dict) -> bool:
     return True
 
 
+def _check_holdout(row: dict, data: dict, *, exact: bool, regime: bool) -> None:
+    """Check the paired sample and replay the declared synthetic partition."""
+    params = data.get("run_parameters", {})
+    provenance = row.get("provenance", {})
+    _require(isinstance(provenance, dict), "invalid provenance")
+    # Sparse historical summaries need not declare a split or sample size.
+    if not exact and "n_holdout_travellers" not in row and "split" not in provenance:
+        return
+    count = row["n_holdout_travellers"]
+    _require(type(count) is int and count >= 2, "invalid holdout count")
+    for source in (row, params):
+        if "n_travellers" in source:
+            total = source["n_travellers"]
+            _require(type(total) is int and count < total, "invalid training partition")
+    locked = exact and (
+        "schema" in data or "n_travellers" in params or "protocol" in provenance
+    )
+    if not locked and "split" not in provenance:
+        return
+    from .sota_benchmark import _locked_holdout_size
+
+    split = provenance["split"]
+    _require(isinstance(split, dict), "invalid locked split")
+    total = row["n_travellers"]
+    _expect(split, n_travellers=total, n_holdout_travellers=count)
+    ids = split["holdout_traveller_ids"]
+    _require(
+        isinstance(ids, list)
+        and len(ids) == count
+        and all(type(t) is int for t in ids)
+        and ids == sorted(set(ids)),
+        "inconsistent holdout traveller IDs",
+    )
+    fraction = _number(split["holdout_fraction"], "holdout_fraction", 0, 1)
+    _require(
+        0 < fraction < 1 and count == _locked_holdout_size(total, fraction),
+        "inconsistent holdout fraction",
+    )
+    train, held = split["n_train_steps"], split["n_holdout_steps"]
+    # The first report primes each held-out traveller before scoring.
+    _require(
+        type(train) is int
+        and train >= total - count
+        and type(held) is int
+        and held >= 2 * count,
+        "inconsistent split step counts",
+    )
+    if (locked and not regime) or "n_scored_steps" in provenance:
+        _expect(provenance, n_scored_steps=held - count)
+    seed = split["seed"]
+    _require(type(seed) is int and seed >= 0, "invalid split seed")
+    for obj in (params, row, row.get("definition", {}), split.get("lane_metadata", {})):
+        _require(isinstance(obj, dict), "invalid split metadata")
+        if "split_seed" in obj:
+            _expect(obj, split_seed=seed)
+    for obj in (params, split.get("lane_metadata", {})):
+        if locked or "n_travellers" in obj:
+            _expect(obj, n_travellers=total)
+    if locked:
+        _replay_split(row, params, split, regime=regime)
+
+
+def _replay_split(row: dict, params: dict, split: dict, *, regime: bool) -> None:
+    """Recreate current generators' zero-based traveller IDs and locked seed."""
+    import numpy as np
+
+    from .sota_benchmark import (
+        DEFAULT_HOLDOUT_FRACTION,
+        DEFAULT_SPLIT_SEED,
+        _locked_holdout_ids,
+    )
+
+    expected = DEFAULT_SPLIT_SEED
+    if regime:
+        from .aif_regime_search import DEFAULT_AIF_REGIME_SPLIT_SEED
+
+        expected = DEFAULT_AIF_REGIME_SPLIT_SEED
+        if params.get("diagnostic"):
+            _expect(params, split_seed=expected)
+        else:
+            expected += params["realization_seeds"].index(row["realization_seed"])
+        _expect(row, split_seed=expected)
+    elif params.get("diagnostic"):
+        from .sota_stressors import DIAGNOSTIC_SPLIT_SEED
+
+        expected = DIAGNOSTIC_SPLIT_SEED
+        _expect(row["definition"], split_seed=expected)
+    _require(
+        split["holdout_fraction"] == DEFAULT_HOLDOUT_FRACTION
+        and split["seed"] == expected,
+        "unexpected split parameters",
+    )
+    ids = _locked_holdout_ids(
+        np.arange(split["n_travellers"]), DEFAULT_HOLDOUT_FRACTION, expected
+    )
+    _expect(split, holdout_traveller_ids=sorted(ids))
+
+
 def _measurement(
-    row: dict, n_boot: int, *, exact: bool, regime: bool
+    row: dict, data: dict, *, exact: bool, regime: bool
 ) -> tuple[float, float, float, float]:
     """Validate a single paired result, without assuming its CI contains the mean."""
+    n_boot = data["run_parameters"]["n_boot"]
     tail = bootstrap_tail(row["one_sided_p"], n_boot, exact=exact)
     mean = _number(row["mean_difference_nats_fair_minus_aif"], "paired mean")
     low = _number(row["clustered_ci_low"], "clustered_ci_low")
     high = _number(row["clustered_ci_high"], "clustered_ci_high", low)
-    if exact or "n_holdout_travellers" in row:
-        count = row["n_holdout_travellers"]
-        _require(
-            type(count) is int and 0 < count <= row.get("n_travellers", count),
-            "invalid holdout count",
-        )
+    check_percentile_signs(tail, n_boot, low, high, exact=exact)
+    _check_holdout(row, data, exact=exact, regime=regime)
     if exact or "provenance" in row:
         _expect(row["provenance"], n_boot=n_boot, p_resolution_floor=1 / (n_boot + 1))
     candidate = "best_aif_loss" if regime else "aif_loss"
@@ -101,6 +224,11 @@ def validate_lanes(data: dict, *, diagnostic: bool = False) -> None:
         k in data
         for k in ("run_parameters", "schema", "diagnostic_lanes", "robustness_summary")
     ):
+        rows = data.get("lanes", {})
+        _require(isinstance(rows, dict), "malformed lanes")
+        for row in rows.values():
+            if isinstance(row, dict):
+                _check_holdout(row, data, exact=False, regime=False)
         return  # historical tables without any roster declaration
     params = data["run_parameters"]
     rows = data["diagnostic_lanes" if diagnostic else "lanes"]
@@ -123,7 +251,7 @@ def validate_lanes(data: dict, *, diagnostic: bool = False) -> None:
     passed = []
     for name in ids:
         row = rows[name]
-        _, mean, low, _ = _measurement(row, params["n_boot"], exact=exact, regime=False)
+        _, mean, low, _ = _measurement(row, data, exact=exact, regime=False)
         clears = mean > 0 and low > 0
         _expect(row, aif_beats_strongest_fair=clears)
         safe = _flag(row, "leakage_floor_ok") if "leakage_floor_ok" in row else True
@@ -139,11 +267,12 @@ def _check_regime(
     name: str,
     summary: dict,
     draws: list[dict],
-    params: dict,
+    data: dict,
     *,
     exact: bool,
     complete: bool,
 ) -> None:
+    params = data["run_parameters"]
     seeds, n_boot = params["realization_seeds"], params["n_boot"]
     _expect(summary, n_realizations=len(seeds), realization_seeds=seeds)
     _number(summary["min_clustered_ci_low"], "min_clustered_ci_low")
@@ -179,7 +308,7 @@ def _check_regime(
         )
     means, lows, highs, clears, safe = [], [], [], [], []
     for row in draws:
-        _, mean, low, high = _measurement(row, n_boot, exact=exact, regime=True)
+        _, mean, low, high = _measurement(row, data, exact=exact, regime=True)
         leak_ok = _flag(row, "leakage_floor_ok")
         clear = eligible and leak_ok and mean > 0 and low > 0
         _expect(row, realization_clears=clear)
@@ -313,7 +442,7 @@ def validate_regimes(data: dict, *, diagnostic: bool = False) -> None:
             name,
             summaries[name],
             [r for r in draws if r["regime_id"] == name],
-            params,
+            data,
             exact=exact,
             complete=diagnostic or "canonical" in params or "schema" in data,
         )

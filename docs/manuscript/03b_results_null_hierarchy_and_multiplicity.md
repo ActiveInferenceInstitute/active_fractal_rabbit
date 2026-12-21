@@ -60,7 +60,7 @@ Of the {{MULTIPLICITY_FAMILY_SIZE}} comparisons, {{MULTIPLICITY_RAW_BELOW_ALPHA}
 
 Both corrections use the full family. The Holm threshold applies under arbitrary dependence among valid tests [@holm1979sequential]. It selects {{MULTIPLICITY_HOLM_THRESHOLD}} comparisons, of which {{MULTIPLICITY_HOLM_SURVIVORS}} also pass their individual gates. The Benjamini–Hochberg threshold at q = {{MULTIPLICITY_FDR_Q}} selects {{MULTIPLICITY_BH_THRESHOLD}}, of which {{MULTIPLICITY_BH_SURVIVORS}} also pass [@benjamini1995fdr]. Its usual false-discovery guarantee requires independence or suitable positive dependence, which we have not established.
 
-Among canonical comparisons, {{MULTIPLICITY_PRIMARY_CLEARS}} pass the individual gate. Among diagnostics, {{MULTIPLICITY_DIAGNOSTIC_HOLM}} meet both the individual and Holm criteria. Only the canonical comparisons govern promotion ([@sec:roadmap-sota-gates]).
+Among canonical comparisons, {{MULTIPLICITY_PRIMARY_CLEARS}} pass the individual gate. Among diagnostics, {{MULTIPLICITY_DIAGNOSTIC_HOLM}} meet both the individual and Holm criteria. Only the canonical comparisons govern promotion ([@sec:roadmap-sota-gates]). The cross-generator program also checks each canonical lane for implausibly low loss. A lane can meet both statistical criteria and still fail this leakage screen.
 
 ![{{FIG_CAPTION_MULTIPLICITY_LEDGER}}](../../output/figures/multiplicity_ledger.png){#fig:multiplicity-ledger width={{FIGURE_WIDTH}}%}
 
