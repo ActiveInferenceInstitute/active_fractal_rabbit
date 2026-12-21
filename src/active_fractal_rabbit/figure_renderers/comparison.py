@@ -15,6 +15,7 @@ from ..figure_style import (
     SMALL_LABEL_FONT_SIZE,
     TICK_FONT_SIZE,
 )
+from ..model_comparison import PAIRED_LABELS
 from .common import _clean_label, _fmt_stat, _model_axis_label
 
 
@@ -201,7 +202,7 @@ def _aif_deepening_candidates(
 def _model_comparison_under_noise(
     summary: dict[str, object], path: Path, palette: dict[str, str]
 ) -> None:
-    """Where active inference leads: per-method next-cell loss under the noisy lane, ranked."""
+    """Rank next-cell losses and show the direction of a matched paired contrast."""
 
     def _model_group(row: dict[str, object]) -> str:
         group = str(row.get("group", ""))
@@ -318,7 +319,7 @@ def _model_comparison_under_noise(
     ax.set_yticks(y)
     ax.set_yticklabels(labels, fontsize=TICK_FONT_SIZE)
     ax.set_xlabel(
-        "mean next-cell predictive loss, nats (lower = better); whiskers: bootstrap 95% CI",
+        "Mean next-cell loss in nats (lower is better). Whiskers show marginal bootstrap 95% intervals.",
         fontsize=METRIC_FONT_SIZE,
     )
     x_max = max(
@@ -359,10 +360,25 @@ def _model_comparison_under_noise(
     eps = summary.get("eps")
     aif_rank = summary.get("aif_rank")
     n_methods = summary.get("n_methods", len(ordered))
+    direction = PAIRED_LABELS.get(
+        summary.get("paired_direction"), PAIRED_LABELS["unavailable"]
+    )
+    lo, hi = (
+        summary.get(f"aif_vs_strongest_non_aif_paired_ci_{side}")
+        for side in ("low", "high")
+    )
+    paired_label = (
+        f"[{_fmt_stat(lo, 6)}, {_fmt_stat(hi, 6)}]"
+        if lo is not None
+        and hi is not None
+        and direction != PAIRED_LABELS["unavailable"]
+        else "unavailable"
+    )
+    disjoint = summary.get("aif_marginal_ci_disjoint_from_next_belief")
+    marginal_label = {True: "disjoint", False: "overlap", None: "unavailable"}[disjoint]
     ax.set_title(
-        "Per-method loss under noisy emission: belief-marginalizing methods lead\n"
-        f"(eps={eps}; active inference rank {aif_rank}/{n_methods}; paired tie vs strongest non-AIF; "
-        "not oracle-beating, not global SOTA)",
+        f"Next-cell loss under synthetic reporting noise (eps={eps})   ·   AIF rank {aif_rank}/{n_methods}\n"
+        f"Strongest non-AIF minus AIF, paired by traveller ({direction})",
         loc="left",
         fontsize=SMALL_LABEL_FONT_SIZE,
         fontweight="bold",
@@ -424,15 +440,9 @@ def _model_comparison_under_noise(
         "\n".join(
             [
                 f"belief vs non-belief gap={_fmt_stat(summary.get('belief_vs_nonbelief_gap'))} nats",
-                f"AIF vs strongest non-AIF gap={_fmt_stat(summary.get('aif_vs_strongest_non_aif_gap'))} nats",
-                (
-                    "AIF lead CI-separated: "
-                    f"{'yes' if summary.get('aif_beats_strongest_non_aif_ci_separated') else 'no'}"
-                ),
-                (
-                    "top-belief marginal CIs disjoint: "
-                    f"{'yes' if summary.get('aif_marginal_ci_disjoint_from_next_belief') else 'no'}"
-                ),
+                f"non-AIF − AIF = {_fmt_stat(summary.get('aif_vs_strongest_non_aif_gap'), 6)} nats",
+                f"paired interval = {paired_label}",
+                f"top-belief marginal intervals {marginal_label}",
             ]
         ),
         transform=ax.transAxes,

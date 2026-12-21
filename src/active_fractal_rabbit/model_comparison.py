@@ -1,24 +1,8 @@
-"""Within-regime model comparison: where active inference leads, and why.
+"""Rank a locked synthetic lane and report only intervals for the selected pair.
 
-The global SOTA gate is honestly blocked and no directional comparison survives multiplicity
-correction. This module answers the narrower, defensible question the benchmark CAN answer: among
-all implemented predictors, *which lead under the regime where active inference earns its keep* —
-noisy partial observability — and *why*. It does NOT recompute anything: it ranks the per-candidate
-losses the cross-generator SOTA program already scored on the locked, noisy FractalRabbit lane
-(``sota_program_gate.json``), tags each method by how it treats the noisy observation, and reports
-the leaderboard with explicit boundaries.
-
-The mechanism is the headline: methods that maintain a recursive posterior belief over the latent
-cell and MARGINALISE the noisy emission (active inference, the soft filter, the switching-noise HMM,
-the particle filter) cluster at the top; methods that COMMIT to a point estimate (the MAP/hard
-filter) or CONDITION ON RAW observations (Markov variants, recency attention, persistence,
-base-rate) are substantially worse. That gap is exactly the partial-observability result
-([@sec:results-partial-observability]) shown across the full roster.
-
-Boundaries kept throughout: this is the lowest-loss IMPLEMENTED fair predictor in a noisy synthetic
-regime, in a statistical tie at the top among the belief-based methods; it is NOT a global
-state-of-the-art claim, does NOT beat the oracle-fed ceiling, and is not a real-mobility claim. The
-gate of [@sec:roadmap-sota-gates] stays blocked.
+Candidate losses and the paired traveller-clustered interval come from the
+existing program gate. Marginal intervals describe the individual methods.
+An interval including zero cannot establish equivalence or a directional win.
 """
 
 from __future__ import annotations
@@ -29,7 +13,7 @@ from pathlib import Path
 
 MODEL_COMPARISON_SCHEMA = "active-fractal-rabbit-model-comparison-v2"
 
-#: The lane whose noisy emission is the regime where active inference earns its keep.
+#: The locked synthetic noisy-emission lane.
 DEFAULT_LANE = "fractalrabbit"
 
 #: Families that maintain a recursive latent posterior and MARGINALISE the noisy emission. These are
@@ -58,6 +42,37 @@ def _method_group(family: str) -> str:
     if family == "transparent_filter_baseline":
         return "point_estimate"  # hard filter: commits to the MAP cell
     return "raw_observation_or_frequency"
+
+
+PAIRED_LABELS = {
+    "unavailable": "interval unavailable",
+    "unresolved": "direction unresolved",
+    "aif": "interval favors AIF",
+    "non_aif": "interval favors non-AIF",
+}
+
+
+def _bounds(low, high):
+    if (
+        all(type(v) in (int, float) and math.isfinite(v) for v in (low, high))
+        and low <= high
+    ):
+        return low, high
+    return None, None
+
+
+def _paired_bounds(lane, aif, comparator):
+    """Match both names and, when retained, both producer point estimates."""
+    if (
+        not comparator
+        or aif["candidate"] != lane.get("aif_candidate")
+        or comparator["candidate"] != lane.get("strongest_fair_baseline")
+        or aif["mean_loss"] != lane.get("aif_loss", aif["mean_loss"])
+        or comparator["mean_loss"]
+        != lane.get("strongest_fair_loss", comparator["mean_loss"])
+    ):
+        return None, None
+    return _bounds(lane.get("clustered_ci_low"), lane.get("clustered_ci_high"))
 
 
 def build_model_comparison(
@@ -94,7 +109,14 @@ def build_model_comparison(
         ),
         key=lambda x: x["mean_loss"],
     )
+    if len({r["candidate"] for r in ranked}) != len(ranked):
+        raise ModelComparisonError("ambiguous candidate names in lane roster")
     for rank, row in enumerate(ranked, start=1):
+        if not math.isfinite(row["mean_loss"]):
+            raise ModelComparisonError("nonfinite candidate loss")
+        row["loss_ci_low"], row["loss_ci_high"] = _bounds(
+            row["loss_ci_low"], row["loss_ci_high"]
+        )
         row["rank"] = rank
 
     belief_rows = [
@@ -115,7 +137,7 @@ def build_model_comparison(
     best_belief = belief_rows[0] if belief_rows else best_aif
     best_nonbelief = nonbelief_rows[0] if nonbelief_rows else None
     leader = ranked[0]
-    # The next belief-based method after the AIF candidate (the tie-at-the-top partner).
+    # The best other belief-based row can rank ahead of the selected AIF.
     next_belief = next(
         (r for r in belief_rows if r["candidate"] != best_aif["candidate"]), None
     )
@@ -131,24 +153,25 @@ def build_model_comparison(
         if next_belief
         else None
     )
-    # Descriptive overlap of MARGINAL loss intervals. This is not a paired test and
-    # must never be labelled as one; it is retained only to describe the plotted
-    # whiskers when no candidate-pair difference interval is available.
     aif_marginal_ci_disjoint_from_next_belief = None
+    marginal_description = "The marginal interval comparison is unavailable."
     if (
         next_belief
-        and best_aif.get("loss_ci_high") is not None
-        and next_belief.get("loss_ci_low") is not None
+        and best_aif["loss_ci_low"] is not None
+        and next_belief["loss_ci_low"] is not None
     ):
-        aif_marginal_ci_disjoint_from_next_belief = bool(
-            float(best_aif["loss_ci_high"]) < float(next_belief["loss_ci_low"])
-            or float(next_belief.get("loss_ci_high", float("inf")))
-            < float(best_aif.get("loss_ci_low", float("-inf")))
+        aif_marginal_ci_disjoint_from_next_belief = (
+            best_aif["loss_ci_high"] < next_belief["loss_ci_low"]
+            or next_belief["loss_ci_high"] < best_aif["loss_ci_low"]
+        )
+        relation = (
+            "are disjoint" if aif_marginal_ci_disjoint_from_next_belief else "overlap"
+        )
+        marginal_description = (
+            f"The marginal loss intervals for {best_aif['candidate']} and "
+            f"{next_belief['candidate']} {relation}. This comparison is descriptive, not a paired test."
         )
 
-    # The honesty boundary that matters: AIF vs the strongest NON-AIF method. When that
-    # method is the lane gate's strongest fair comparator, reuse the canonical PAIRED
-    # traveller-clustered difference interval. Marginal-CI overlap is not a valid substitute.
     non_aif_rows = [r for r in ranked if r["group"] != "active_inference"]
     strongest_non_aif = non_aif_rows[0] if non_aif_rows else None
     aif_vs_strongest_non_aif_gap = (
@@ -156,37 +179,36 @@ def build_model_comparison(
         if strongest_non_aif
         else None
     )
-    paired_ci_low = None
-    paired_ci_high = None
-    aif_beats_strongest_non_aif_ci_separated = None
-    if strongest_non_aif and strongest_non_aif["candidate"] == lane_payload.get(
-        "strongest_fair_baseline"
-    ):
-        paired_ci_low = lane_payload.get("clustered_ci_low")
-        paired_ci_high = lane_payload.get("clustered_ci_high")
-    if paired_ci_low is not None and paired_ci_high is not None:
-        aif_beats_strongest_non_aif_ci_separated = bool(
-            best_aif["mean_loss"] < strongest_non_aif["mean_loss"]
-            and float(paired_ci_low) > 0.0
-        )
-    marginal_description = (
-        "Its marginal loss interval is disjoint from the next belief-marginalizing "
-        "method's interval"
-        if aif_marginal_ci_disjoint_from_next_belief
-        else "Its marginal loss interval overlaps the next belief-marginalizing method's interval"
+    paired_ci_low, paired_ci_high = _paired_bounds(
+        lane_payload, best_aif, strongest_non_aif
     )
-    if paired_ci_low is None or paired_ci_high is None:
-        paired_description = "No matched paired interval against the strongest non-AIF method is available"
-    elif aif_beats_strongest_non_aif_ci_separated:
-        paired_description = (
-            "The canonical paired traveller-clustered interval against the strongest "
-            f"non-AIF method is [{paired_ci_low}, {paired_ci_high}] and excludes zero"
+    paired_direction = "unavailable"
+    aif_beats_strongest_non_aif_ci_separated = None
+    paired_description = (
+        "Paired interval unavailable for the selected AIF and strongest non-AIF."
+    )
+    if paired_ci_low is not None:
+        paired_direction = (
+            "aif"
+            if paired_ci_low > 0
+            else "non_aif"
+            if paired_ci_high < 0
+            else "unresolved"
         )
-    else:
-        paired_description = (
-            "The canonical paired traveller-clustered interval against the strongest "
-            f"non-AIF method is [{paired_ci_low}, {paired_ci_high}] and does not establish separation"
+        aif_beats_strongest_non_aif_ci_separated = (
+            best_aif["mean_loss"] < strongest_non_aif["mean_loss"]
+            and paired_direction == "aif"
         )
+        paired_description = (
+            f"Traveller-clustered difference for {strongest_non_aif['candidate']} minus "
+            f"{best_aif['candidate']} [{paired_ci_low}, {paired_ci_high}] nats "
+            f"({PAIRED_LABELS[paired_direction]})."
+        )
+    ranking = (
+        f"On this synthetic lane (eps={lane_payload.get('eps')}), "
+        f"{leader['candidate']} ranks first by mean loss. The best active-inference row, "
+        f"{best_aif['candidate']}, has rank {best_aif['rank']} of {len(ranked)}."
+    )
 
     return {
         "schema": MODEL_COMPARISON_SCHEMA,
@@ -225,29 +247,20 @@ def build_model_comparison(
         if strongest_non_aif
         else None,
         "aif_vs_strongest_non_aif_gap": aif_vs_strongest_non_aif_gap,
+        "paired_direction": paired_direction,
         "aif_beats_strongest_non_aif_ci_separated": aif_beats_strongest_non_aif_ci_separated,
         "aif_vs_strongest_non_aif_paired_ci_low": paired_ci_low,
         "aif_vs_strongest_non_aif_paired_ci_high": paired_ci_high,
         "n_belief_methods": len(belief_rows),
         "n_nonbelief_methods": len(nonbelief_rows),
         "verdict": (
-            f"Under the noisy partial-observability regime (eps={lane_payload.get('eps')}), active "
-            f"inference is the lowest-loss implemented fair predictor (rank {best_aif['rank']} of "
-            f"{len(ranked)}) by point estimate. {marginal_description}; marginal-interval overlap "
-            f"is descriptive, not a paired test. {paired_description}. Belief-marginalizing methods "
-            "(active inference, "
-            "soft filter, switching-noise HMM, particle filter) form the lowest-loss point-estimate "
-            "cluster, ahead of point-estimate and raw-observation methods — the partial-observability "
-            "mechanism across the full roster. This is a within-regime lead among implemented "
-            "predictors, not a global "
-            "state-of-the-art claim; it does not beat the oracle-fed ceiling and is not a real-"
-            "mobility claim."
+            f"{ranking} {marginal_description} {paired_description} "
+            "This is not a global comparison. It does not beat the oracle-fed ceiling "
+            "or establish real-world performance."
         ),
         "boundary": (
-            "Lowest-loss IMPLEMENTED fair predictor by point estimate in a noisy synthetic regime. "
-            f"{paired_description}. "
-            "Not global SOTA, not oracle-beating, synthetic-only. The "
-            "cross-generator SOTA gate remains blocked."
+            f"{ranking} {paired_description} "
+            "The result applies only to the implemented methods in this synthetic regime."
         ),
     }
 

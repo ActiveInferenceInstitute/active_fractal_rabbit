@@ -19,16 +19,18 @@ from active_fractal_rabbit.model_comparison import (
 )
 
 
-def _write_gate(root, rows, *, n_states=None):
+def _write_gate(root, rows, *, n_states=None, **fields):
     runs = root / "output" / "runs"
     runs.mkdir(parents=True, exist_ok=True)
     lane_payload = {
         "eps": 0.3,
         "candidate_rows": rows,
+        "aif_candidate": "precision_return_aif",
         "strongest_fair_baseline": "switching_noise_hmm",
         "clustered_ci_low": -0.01,
         "clustered_ci_high": 0.02,
     }
+    lane_payload.update(fields)
     if n_states is not None:
         lane_payload["n_states"] = n_states
     (runs / "sota_program_gate.json").write_text(
@@ -158,3 +160,97 @@ def test_run_and_write_emits_artifact(tmp_path):
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["schema"] == "active-fractal-rabbit-model-comparison-v2"
     assert payload["aif_rank"] == 1
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [
+        {"aif_candidate": None},
+        {"aif_candidate": "soft_filter"},
+        {"strongest_fair_baseline": "particle_filter"},
+        {"aif_loss": 1.0},
+        {"strongest_fair_loss": 1.0},
+        {"clustered_ci_low": None},
+        {"clustered_ci_high": None},
+        {"clustered_ci_low": True},
+        {"clustered_ci_low": "0.01"},
+        {"clustered_ci_low": float("-inf")},
+        {"clustered_ci_high": float("nan")},
+        {"clustered_ci_low": 0.03},
+    ],
+)
+def test_require_matched_candidates_and_ordered_paired_bounds(tmp_path, fields):
+    _write_gate(tmp_path, _ROWS, **fields)
+    result = build_model_comparison(tmp_path)
+    assert result["aif_vs_strongest_non_aif_paired_ci_low"] is None
+    assert result["aif_vs_strongest_non_aif_paired_ci_high"] is None
+    assert result["aif_beats_strongest_non_aif_ci_separated"] is None
+    assert result["paired_direction"] == "unavailable"
+    assert "unavailable" in result["verdict"]
+
+
+def test_different_aif_cannot_inherit_a_paired_interval(tmp_path):
+    rows = [r.copy() for r in _ROWS]
+    rows[1]["mean_loss"] = 1.138
+    _write_gate(tmp_path, rows)
+    result = build_model_comparison(tmp_path)
+    assert result["aif_method"] == "soft_filter"
+    assert result["aif_vs_strongest_non_aif_paired_ci_low"] is None
+    assert result["paired_direction"] == "unavailable"
+
+
+def test_missing_comparator_cannot_imply_marginal_overlap(tmp_path):
+    _write_gate(tmp_path, _ROWS[:1])
+    result = build_model_comparison(tmp_path)
+    assert result["aif_marginal_ci_disjoint_from_next_belief"] is None
+    assert "overlap" not in result["verdict"]
+    assert result["paired_direction"] == "unavailable"
+
+
+@pytest.mark.parametrize(
+    ("lo", "hi", "hmm_loss", "direction", "label"),
+    [
+        (-0.01, 0.02, 1.144, "unresolved", "direction unresolved"),
+        (0, 0.02, 1.144, "unresolved", "direction unresolved"),
+        (-0.01, 0, 1.138, "unresolved", "direction unresolved"),
+        (0.001, 0.009, 1.144, "aif", "favors AIF"),
+        (-0.01, -0.0005, 1.138, "non_aif", "favors non-AIF"),
+        (None, None, 1.138, "unavailable", "interval unavailable"),
+    ],
+)
+def test_title_and_verdict_match_point_rank_and_paired_direction(
+    tmp_path, monkeypatch, lo, hi, hmm_loss, direction, label
+):
+    from matplotlib.figure import Figure
+    from active_fractal_rabbit.figure_renderers.comparison import (
+        _model_comparison_under_noise,
+    )
+
+    rows = [r.copy() for r in _ROWS]
+    rows[2]["mean_loss"] = hmm_loss
+    _write_gate(tmp_path, rows, clustered_ci_low=lo, clustered_ci_high=hi)
+    result = build_model_comparison(tmp_path)
+    if hmm_loss < rows[0]["mean_loss"]:
+        assert result["aif_rank"] == 2
+        assert "lowest-loss" not in result["verdict"] + result["boundary"].lower()
+        assert "switching_noise_hmm" in result["verdict"]
+    assert result["paired_direction"] == direction
+    assert label in result["verdict"]
+    figures = []
+    monkeypatch.setattr(Figure, "savefig", lambda fig, *a, **kw: figures.append(fig))
+    _model_comparison_under_noise(result, tmp_path / "model.png", {})
+    axis = figures[0].axes[0]
+    assert label in axis.get_title(loc="left")
+    assert "paired tie" not in axis.get_title(loc="left")
+    if direction == "unavailable":
+        assert any("unavailable" in t.get_text() for t in axis.texts)
+
+
+@pytest.mark.parametrize("value", [None, float("inf"), 0.25, False])
+def test_marginal_description_needs_both_complete_intervals(tmp_path, value):
+    rows = [r.copy() for r in _ROWS]
+    rows[1]["loss_ci_high"] = value
+    _write_gate(tmp_path, rows)
+    result = build_model_comparison(tmp_path)
+    assert result["aif_marginal_ci_disjoint_from_next_belief"] is None
+    assert "overlap" not in result["verdict"]

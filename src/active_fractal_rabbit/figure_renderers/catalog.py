@@ -539,11 +539,12 @@ def _captions(
             "Co-travel, recoverability and linkage statistics provide context and may come from different inputs."
         ),
         "model_comparison_under_noise": (
-            "Source model_comparison_leaderboard.json ranks every implemented next-cell predictor by fair loss on the locked synthetic "
-            "noisy-emission FractalRabbit lane. Active inference, soft filter, switching-noise HMM, and particle filter form "
-            "the leading belief-preserving cluster. The plot marks uniform chance, the belief-family band, the best "
-            "non-belief boundary, top-row accuracy, the belief-versus-nonbelief gap, and active inference's paired interval "
-            "against the strongest non-AIF method. Marginal whiskers are descriptive; the paired interval determines separation."
+            "Source model_comparison_leaderboard.json ranks implemented predictors by mean loss on the locked "
+            "synthetic noisy-emission FractalRabbit lane. Whiskers describe marginal loss intervals. The paired "
+            "traveller-clustered interval compares the strongest non-AIF loss minus the best AIF loss only when "
+            "both names match the measured pair. An interval that includes zero leaves direction unresolved. "
+            "Shading identifies belief-preserving methods. The dashed line marks uniform chance and the dotted "
+            "line marks the best non-belief loss."
         ),
         "aif_deepening_candidates": (
             "Source aif_deepening_candidates.json tracks active-inference deepening surfaces by predictive admission: "
@@ -767,7 +768,7 @@ def _caption_contracts(
             "release utility, operational usefulness, privacy guarantees, or real-world utility claims when the joint gate is blocked",
         ),
         "model_comparison_under_noise": (
-            "a within-regime ranking showing belief-marginalizing methods, active inference included, lead the implemented predictors under noisy emission",
+            "a within-regime ranking under noisy synthetic emissions and the direction of a matched paired contrast",
             "a global state-of-the-art claim, an oracle-beating result, or a real-mobility claim",
         ),
         "aif_deepening_candidates": (
