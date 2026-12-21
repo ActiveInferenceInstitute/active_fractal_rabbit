@@ -312,3 +312,109 @@ def test_only_an_explicitly_sparse_regime_can_omit_score_columns(scores):
     assert declares_scores({**sparse, "leaderboard_columns": ["mean_loss"]})
     assert declares_scores({**sparse, "leaderboard_rows": []})
     assert declares_scores({**sparse, "run_parameters": {"n_travellers": 6}})
+
+
+@pytest.mark.parametrize(
+    "container", ["lanes", "diagnostic_lanes", "realization_summaries"]
+)
+@pytest.mark.parametrize(
+    "evidence",
+    [
+        {"n_travellers": 6},
+        {"provenance": {"split": {"holdout_traveller_ids": [0, 1]}}},
+        {"provenance": {"split": None}},
+        {"provenance": {"n_scored_steps": 17}},
+    ],
+)
+@pytest.mark.parametrize("columns", [False, True])
+def test_a_retained_sample_requires_the_roster(container, evidence, columns):
+    from active_fractal_rabbit.score_checks import declares_scores
+
+    rows = [{"n_holdout_travellers": 2} for _ in range(2)]
+    table = {
+        container: rows
+        if container == "realization_summaries"
+        else dict(zip(("a", "b"), rows)),
+        "run_parameters": {"n_boot": 31},
+    }
+    if columns:
+        table["leaderboard_columns"] = []
+    # Old holdout-only summaries can omit the candidate roster. A total on
+    # an unlabelled primary summary still serves its training-partition check.
+    assert not declares_scores(table)
+    rows[-1].update(evidence)
+    if container == "lanes" and not columns and "n_travellers" in evidence:
+        assert not declares_scores(table)
+    else:
+        assert declares_scores(table)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("change", ["none", "held_id", "method", "paired_endpoint"])
+def test_a_sampled_historical_comparison_cannot_shed_its_board(scores, kind, change):
+    table = deepcopy(scores[kind])
+    del table["comparison_precision"]
+    _verify(kind, table)
+    row, _ = _sample(kind, table)
+    if kind == "primary":
+        for lane in table["lanes"].values():
+            del lane["candidate_rows"]
+        del table["candidate_table_contract"], table["aif_candidate"]
+    else:
+        del table["leaderboard_rows"]
+    if kind == "diagnostic":
+        del table["candidate_count"], table["row_count"]
+    table["leaderboard_columns"] = []
+    del table["run_parameters"]["n_travellers"]
+    if change == "held_id":
+        split = row["provenance"]["split"]
+        ids = split["holdout_traveller_ids"]
+        other = next(i for i in range(row["n_travellers"]) if i not in ids)
+        split["holdout_traveller_ids"] = sorted([other, *ids[1:]])
+    elif change == "method":
+        row["strongest_fair_baseline"] = "unscored"
+    elif change == "paired_endpoint":
+        # Retain the original interval sign and any diagnostic CSV digest.
+        row["clustered_ci_high"] += 0.001
+    with pytest.raises((ValueError, KeyError)):
+        _verify(kind, table)
+
+
+@pytest.mark.parametrize(
+    "signal",
+    [
+        {"strongest_fair_baseline": "soft_filter"},
+        {"aif_candidate": "precision_return_aif"},
+        {"candidate_rows": []},
+        {"provenance": {"protocol": "declared"}},
+    ],
+)
+def test_a_named_or_scored_primary_sample_cannot_pass_as_a_partition_count(signal):
+    from active_fractal_rabbit.score_checks import declares_scores
+
+    row = {"n_holdout_travellers": 2, "n_travellers": 6}
+    table = {"lanes": {"old": row}}
+    assert not declares_scores(table)
+    row.update(signal)
+    assert declares_scores(table)
+
+
+def test_a_program_population_in_run_settings_alone_is_still_a_summary():
+    from active_fractal_rabbit.score_checks import declares_scores
+
+    row = {"n_holdout_travellers": 2}
+    table = {"run_parameters": {"n_travellers": 6}, "lanes": {"old": row}}
+    assert not declares_scores(table)
+    row["n_travellers"] = 6
+    assert declares_scores(table)
+
+
+@pytest.mark.parametrize("field", ["aif_loss", "best_aif_loss"])
+def test_a_named_loss_pair_is_measurement_evidence_without_a_total(field):
+    from active_fractal_rabbit.score_checks import declares_scores
+
+    row = {field: 1.0, "strongest_fair_loss": 1.1}
+    data = {"lanes": {"sample": row}}
+    assert not declares_scores(data)
+    row["strongest_fair_baseline"] = "switching_noise_hmm"
+    assert declares_scores(data)
