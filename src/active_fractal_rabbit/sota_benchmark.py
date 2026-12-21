@@ -621,6 +621,7 @@ def run_and_write_sota_benchmark(
     """Run the SOTA benchmark for ``config_path`` and write the four artifacts."""
 
     from .config import load_config
+    from .fractalrabbit import waypoint_sha256
     from .observation_sources import load_observation_sequence
 
     config = load_config(config_path)
@@ -632,7 +633,9 @@ def run_and_write_sota_benchmark(
     # Minimization and integrity verdicts come from their own artifacts when present.
     # Sibling minimization/integrity artifacts live in the same runs directory.
     runs = Path(out_dir)
-    minimization_ok, integrity_ok, full_stream = _lane_diagnostics(runs, lane)
+    minimization_ok, integrity_ok, full_stream = _lane_diagnostics(
+        runs, lane, observations_sha256=waypoint_sha256(sequence.observations)
+    )
 
     payload = run_sota_benchmark(
         sequence,
@@ -746,7 +749,9 @@ def _minimization_ok(path: Path) -> bool | None:
     return bool(float(share) >= 0.5 and float(residual) <= 0.5)
 
 
-def _integrity_ok(path: Path) -> bool | None:
+def _integrity_ok(
+    path: Path, *, lane: str | None = None, observations_sha256: str | None = None
+) -> bool | None:
     """Require both paired protocols and controls, with validated seed ranges."""
     from .artifact_checks import _unique_object
     from .integrity_checks import validate_integrity
@@ -755,7 +760,7 @@ def _integrity_ok(path: Path) -> bool | None:
         return None
     try:
         data = json.loads(path.read_bytes(), object_pairs_hook=_unique_object)
-        validate_integrity(data)
+        validate_integrity(data, lane=lane, observations_sha256=observations_sha256)
         return data["combined_integrity_gate_passed"]
     except (
         OSError,
@@ -769,12 +774,16 @@ def _integrity_ok(path: Path) -> bool | None:
         return None
 
 
-def _lane_diagnostics(runs: Path, lane: str):
+def _lane_diagnostics(runs: Path, lane: str, *, observations_sha256: str | None = None):
     """Missing simulator evidence must never silently resolve to fixture files."""
     suffix = {"fixture": "", "external": "_external"}[lane]
     return (
         _minimization_ok(runs / f"efe_location_frontier{suffix}.json"),
-        _integrity_ok(runs / f"poisoning_robustness{suffix}.json"),
+        _integrity_ok(
+            runs / f"poisoning_robustness{suffix}.json",
+            lane=lane,
+            observations_sha256=observations_sha256,
+        ),
         _full_stream_rows_from_artifacts(runs, suffix=suffix),
     )
 

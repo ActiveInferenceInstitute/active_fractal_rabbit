@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import hashlib
+import json
 import math
 import os
 import re
@@ -120,6 +121,25 @@ def parse_waypoint_csv(path: str | Path) -> tuple[WaypointObservation, ...]:
     ):
         raise ValueError(f"{csv_path} contains nonfinite waypoint values")
     return tuple(sorted(rows, key=lambda item: (item.traveller_id, item.days)))
+
+
+def waypoint_sha256(rows: tuple[WaypointObservation, ...]) -> str:
+    """Identify parsed reports in analysis order, independent of CSV formatting.
+
+    Normalize signed zero and spelling of numeric values. Distinct inputs are
+    necessary for replication but a digest cannot establish independence.
+    """
+    digest = hashlib.sha256()
+    for row in rows:
+        values = [
+            row.traveller_id,
+            *[float(v) if v else 0.0 for v in (row.days, row.x_km, row.y_km)],
+        ]
+        digest.update(
+            json.dumps(values, separators=(",", ":"), allow_nan=False).encode()
+        )
+        digest.update(b"\n")
+    return digest.hexdigest()
 
 
 def parse_places_csv(path: str | Path) -> tuple[PlaceObservation, ...]:

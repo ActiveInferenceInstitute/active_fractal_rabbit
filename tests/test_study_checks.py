@@ -127,6 +127,7 @@ def artifacts(repo_sandbox_module):
         INTEGRITY,
         run_poisoning_robustness(
             sequence,
+            lane="fixture",
             smoothing=cfg.inference.model.smoothing,
             fractions=(1 / 6, 1 / 4),
             n_seeds=3,
@@ -573,9 +574,34 @@ def test_benchmark_does_not_borrow_diagnostics_from_other_lane(portable):
     assert _lane_diagnostics(portable, "external") == (None, None, [])
     for key in ("efe_location_frontier", "neural_baseline", INTEGRITY):
         _write(portable, key + "_external", _read(portable, key))
+    assert _lane_diagnostics(portable, "external")[1] is None
+    observations = parse_waypoint_csv("data/fixtures/fractalrabbit_sample_large.csv")
+    cfg = load_config("configs/fractalrabbit_external.yaml")
+    sequence = discretize_observations(observations, cfg.inference)
+    result = run_poisoning_robustness(
+        sequence,
+        lane="external",
+        smoothing=cfg.inference.model.smoothing,
+        fractions=(1 / 6,),
+        n_null=3,
+        n_seeds=3,
+    )
+    _write(portable, INTEGRITY + "_external", result)
     external = _lane_diagnostics(portable, "external")
     assert external[:2] == fixture[:2]
     assert external[2][0]["mean_predictive_loss"] == 0.4
+    assert (
+        _lane_diagnostics(
+            portable, "external", observations_sha256=result["observations_sha256"]
+        )[1]
+        is result["combined_integrity_gate_passed"]
+    )
+    assert (
+        _lane_diagnostics(portable, "external", observations_sha256="0" * 64)[1] is None
+    )
+    _write(portable, INTEGRITY, result)
+    with pytest.raises(ValueError, match="lane"):
+        load_checked_study(portable)
 
 
 @pytest.mark.parametrize("family", ["aif_regime", "sota_lane"])

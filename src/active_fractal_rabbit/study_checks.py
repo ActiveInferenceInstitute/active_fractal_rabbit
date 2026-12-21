@@ -415,7 +415,7 @@ def load_checked_study(runs: Path, *, digests: dict[str, str] | None = None) -> 
     }
     checks = {
         "multiplicity_ledger": _ledger,
-        "poisoning_robustness": validate_integrity,
+        "poisoning_robustness": lambda data: validate_integrity(data, lane="fixture"),
         "anticipatory_analysis": _anticipatory,
         "factorial_pymdp_analysis_fixture": _factorial,
     }
