@@ -37,6 +37,8 @@ from .aif_regime_search import (
     build_regime_dataset,
     score_regime_realization,
 )
+from .artifact_checks import _flag
+from .multiplicity_ledger import read_comparison_artifact, read_source_ledger
 from .confound_controls import clears_confounds, confound_battery, mobility_summary
 from .sota_program_harness import DEFAULT_SPATIAL_BINS, build_inference_config
 
@@ -168,7 +170,7 @@ def run_regime_mechanism_synthesis(
 
     regime_search_file = Path(regime_search_path)
     regime_search = (
-        json.loads(regime_search_file.read_text(encoding="utf-8"))
+        read_comparison_artifact(regime_search_file)
         if regime_search_file.is_file()
         else {}
     )
@@ -179,13 +181,19 @@ def run_regime_mechanism_synthesis(
     )
 
     ledger_file = Path(multiplicity_ledger_path)
-    multiplicity = (
-        json.loads(ledger_file.read_text(encoding="utf-8"))
-        if ledger_file.is_file()
-        else {}
+    multiplicity = read_source_ledger(
+        ledger_file, allow_comparison_map=set(regime_search) == {"regime_summaries"}
     )
+    if "source_artifact_sha256" in multiplicity:
+        read_comparison_artifact(
+            regime_search_file,
+            expected_sha256=multiplicity["source_artifact_sha256"][
+                "aif_regime_search.json"
+            ],
+        )
+    exact = regime_search.get("comparison_precision") == "producer"
     holm_by_comparison = {
-        str(row.get("comparison_id")): bool(row.get("holm_survives"))
+        str(row.get("comparison_id")): _flag(row, "holm_survives")
         for row in multiplicity.get("comparisons", [])
         if isinstance(multiplicity, dict)
     }
@@ -269,8 +277,12 @@ def run_regime_mechanism_synthesis(
                 "n_travellers": n_travellers,
                 "best_aif_candidate": result.best_aif_name,
                 "strongest_fair_baseline": result.strongest_fair_name,
-                "best_aif_loss": round(result.best_aif_loss, 6),
-                "strongest_fair_loss": round(result.strongest_fair_loss, 6),
+                "best_aif_loss": result.best_aif_loss
+                if exact
+                else round(result.best_aif_loss, 6),
+                "strongest_fair_loss": result.strongest_fair_loss
+                if exact
+                else round(result.strongest_fair_loss, 6),
             }.items()
         )
         comparison_id = f"aif_regime::{regime_id}"

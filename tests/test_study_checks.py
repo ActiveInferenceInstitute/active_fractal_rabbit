@@ -69,10 +69,28 @@ def _ledger_sources(runs: Path) -> None:
         runs,
         "aif_regime_search",
         {
-            "run_parameters": parameters,
+            "run_parameters": dict(
+                parameters, regime_ids=["primary"], realization_seeds=[1]
+            ),
+            "realization_summaries": [
+                dict(
+                    regime_id="primary",
+                    realization_seed=1,
+                    one_sided_p=regime["one_sided_p"],
+                    mean_difference_nats_fair_minus_aif=regime["mean"],
+                    clustered_ci_low=regime["ci_low"],
+                    clustered_ci_high=regime["ci_high"],
+                    leakage_floor_ok=True,
+                    realization_clears=regime["ci_low"] > 0,
+                )
+            ],
             "regime_summaries": {
                 "primary": {
                     "one_sided_p_max": regime["one_sided_p"],
+                    "n_realizations": 1,
+                    "realization_seeds": [1],
+                    "eligible_for_regime_sota": True,
+                    "min_advantage_nats": regime["mean"],
                     "mean_advantage_nats": regime["mean"],
                     "min_clustered_ci_low": regime["ci_low"],
                     "gate_clears": regime["ci_low"] > 0,
@@ -84,7 +102,7 @@ def _ledger_sources(runs: Path) -> None:
         runs,
         "sota_program_gate",
         {
-            "run_parameters": parameters,
+            "run_parameters": dict(parameters, lanes=["comparison"]),
             "lanes": {
                 "comparison": {
                     "one_sided_p": lane["one_sided_p"],

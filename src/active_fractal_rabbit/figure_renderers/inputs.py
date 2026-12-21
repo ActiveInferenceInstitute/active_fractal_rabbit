@@ -6,6 +6,7 @@ import csv
 import json
 from pathlib import Path
 
+from ..multiplicity_ledger import read_source_ledger
 from ..sota_program_figures import sota_program_leaderboard_summary
 from .catalog import SUMMARY_FILES
 from .common import _config_group
@@ -29,7 +30,9 @@ def _read_json(path: Path, default):
 def _load_run_summaries(runs_dir: Path) -> dict[str, dict[str, object]]:
     """Read each shared file once even when multiple panels consume it."""
     by_filename = {
-        name: _read_json(runs_dir / name, {})
+        name: read_source_ledger(runs_dir / name)
+        if name == "multiplicity_ledger.json"
+        else _read_json(runs_dir / name, {})
         for name in dict.fromkeys(SUMMARY_FILES.values())
     }
     return {key: by_filename[name] for key, name in SUMMARY_FILES.items()}

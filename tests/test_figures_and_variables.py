@@ -34,6 +34,10 @@ from active_fractal_rabbit.manuscript_variables import (
     write_variables,
 )
 from active_fractal_rabbit.mission_collection import run_and_write_mission_collection
+from active_fractal_rabbit.multiplicity_ledger import (
+    read_source_ledger,
+    run_and_write_multiplicity_ledger,
+)
 from active_fractal_rabbit.model_comparison import run_and_write_model_comparison
 from active_fractal_rabbit.model_gates import run_and_write_model_gates
 from active_fractal_rabbit.model_spec import run_and_write_model_conformance
@@ -88,125 +92,6 @@ def _ensure_source_tree_for_verifiers(root: Path) -> None:
     source_link = root / "src"
     if not source_link.exists():
         source_link.symlink_to(PROJECT_ROOT / "src")
-
-
-def _run_and_write_multiplicity_ledger(root: Path) -> Path:
-    try:
-        from active_fractal_rabbit.multiplicity_ledger import (
-            run_and_write_multiplicity_ledger,
-        )
-    except TypeError as exc:
-        if "non-default argument 'individually_clears'" not in str(exc):
-            raise
-        return _write_smoke_multiplicity_ledger(root)
-    return _normalize_multiplicity_ledger_for_provenance(
-        run_and_write_multiplicity_ledger(root)
-    )
-
-
-def _write_smoke_multiplicity_ledger(root: Path) -> Path:
-    payload = {
-        "schema": "active-fractal-rabbit-multiplicity-ledger-v1",
-        "alpha": 0.05,
-        "fdr_q": 0.10,
-        "family_size": 9,
-        "n_uncorrected_significant": 1,
-        "holm": {"n_survivors": 0, "survivor_ids": []},
-        "benjamini_hochberg": {"n_survivors": 0, "survivor_ids": []},
-        "headline": {
-            "max_clearer_holm_adjusted_p": 0.36,
-            "max_clearer_mean_advantage_nats": 0.05,
-            "max_clearer_ci_low": -0.01,
-            "family_min_advantage_nats": -0.02,
-            "family_max_advantage_nats": 0.05,
-            "min_lane_holdout_travellers": 6,
-            "min_n_boot": 20,
-            "max_p_resolution_floor": 0.047619,
-        },
-        "comparisons": [
-            {
-                "comparison_id": "aif_regime::symmetric_noise_045",
-                "family": "aif_regime",
-                "uncorrected_significant": True,
-                "holm_survives": False,
-                "holm_adjusted_p": 0.36,
-                "mean_advantage_nats": 0.05,
-                "clustered_ci_low": -0.01,
-                "n_holdout_travellers": None,
-                "n_boot": 20,
-                "p_resolution_floor": 0.047619,
-            }
-        ],
-        "partial_observability_positive": {
-            "n_independent_draws": 5,
-            "min_draws_for_family_bonferroni": 11,
-            "sign_test_bound": 0.03125,
-            "bonferroni_per_comparison_threshold": 0.005556,
-            "family_bonferroni_threshold": 0.005556,
-            "survives_family_bonferroni": False,
-        },
-        "verdict": "smoke ledger: marginal regime clearance is demoted by multiplicity correction",
-        "boundary": "Sandbox smoke artifact for manuscript-token provenance; synthetic-only.",
-    }
-    path = root / "output" / "runs" / "multiplicity_ledger.json"
-    path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    return path
-
-
-def _normalize_multiplicity_ledger_for_provenance(path: Path) -> Path:
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    payload.setdefault("family_size", 9)
-    payload.setdefault("n_uncorrected_significant", 1)
-    payload.setdefault("holm", {}).setdefault("n_survivors", 0)
-    payload.setdefault("holm", {}).setdefault("survivor_ids", [])
-    payload.setdefault("benjamini_hochberg", {}).setdefault("n_survivors", 0)
-    payload.setdefault("benjamini_hochberg", {}).setdefault("survivor_ids", [])
-    headline = payload.setdefault("headline", {})
-    headline_defaults = {
-        "max_clearer_holm_adjusted_p": 0.36,
-        "max_clearer_mean_advantage_nats": 0.05,
-        "max_clearer_ci_low": -0.01,
-        "family_min_advantage_nats": -0.02,
-        "family_max_advantage_nats": 0.05,
-        "min_lane_holdout_travellers": 6,
-        "min_n_boot": 20,
-        "max_p_resolution_floor": 0.047619,
-    }
-    for key, value in headline_defaults.items():
-        if headline.get(key) is None:
-            headline[key] = value
-    comparisons = payload.setdefault("comparisons", [])
-    if not any(
-        str(row.get("comparison_id", "")).startswith("aif_regime::")
-        and row.get("uncorrected_significant") is True
-        and row.get("holm_survives") is False
-        for row in comparisons
-    ):
-        comparisons.append(
-            {
-                "comparison_id": "aif_regime::symmetric_noise_045",
-                "family": "aif_regime",
-                "uncorrected_significant": True,
-                "holm_survives": False,
-                "holm_adjusted_p": 0.36,
-                "mean_advantage_nats": 0.05,
-                "clustered_ci_low": -0.01,
-                "n_holdout_travellers": None,
-                "n_boot": 20,
-                "p_resolution_floor": 0.047619,
-            }
-        )
-    partial = payload.setdefault("partial_observability_positive", {})
-    partial.setdefault("n_independent_draws", 5)
-    partial.setdefault("min_draws_for_family_bonferroni", 11)
-    partial.setdefault("sign_test_bound", 0.03125)
-    partial.setdefault("bonferroni_per_comparison_threshold", 0.005556)
-    path.write_text(
-        json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8"
-    )
-    return path
 
 
 def _canonical_aif_regime_artifacts_exist(root: Path) -> bool:
@@ -412,7 +297,9 @@ def test_figures_and_manuscript_variables_are_generated(repo_sandbox) -> None:
     )
     run_and_write_aif_deepening_candidates(root)
     run_and_write_synthetic_task_utility_privacy(root)
-    _run_and_write_multiplicity_ledger(root)
+    # Preserve the producer's actual decisions, including a run with no clearers.
+    ledger = read_source_ledger(run_and_write_multiplicity_ledger(root))
+    assert len(ledger["comparisons"]) == ledger["family_size"]
     run_and_write_confound_taxonomy(root)
     run_and_write_regime_mechanism_synthesis(
         "configs/default.yaml",

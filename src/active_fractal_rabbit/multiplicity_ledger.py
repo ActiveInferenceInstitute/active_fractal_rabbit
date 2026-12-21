@@ -20,10 +20,14 @@ from __future__ import annotations
 import json
 import hashlib
 import math
-from dataclasses import dataclass
+import re
+from statistics import stdev
+from itertools import pairwise
+from dataclasses import dataclass, replace
 from pathlib import Path
 
-from .artifact_checks import _expect, _number, _require, _unique_object
+from .artifact_checks import _expect, _flag, _number, _require, _unique_object
+from .comparison_checks import bootstrap_tail, validate_regimes, validate_lanes
 
 MULTIPLICITY_LEDGER_SCHEMA = "active-fractal-rabbit-multiplicity-ledger-v1"
 
@@ -157,65 +161,6 @@ def _artifact_sha256(path: Path) -> str:
         ) from exc
 
 
-def _primary_roster(parameters: dict, key: str, rows: dict, field: str) -> None:
-    """Check declared tests before any filtering, including failed comparisons."""
-    try:
-        if not isinstance(parameters, dict):
-            raise ValueError("malformed run parameters")
-        if key not in parameters and "canonical" not in parameters:
-            # Some historical inputs have no declared roster.
-            return
-        ids = parameters[key]
-        if (
-            not isinstance(ids, list)
-            or not ids
-            or not all(isinstance(i, str) and i for i in ids)
-            or len(set(ids)) != len(ids)
-            or set(rows) != set(ids)
-        ):
-            raise ValueError("declared and observed IDs differ")
-        for name in ids:
-            _number(rows[name][field], f"{name} {field}", 0, 1)
-    except (KeyError, TypeError, ValueError) as exc:
-        raise MultiplicityLedgerError(f"incomplete primary {key}: {exc}") from exc
-
-
-def _primary_realizations(regime: dict) -> None:
-    """Verify the maximum tail against every declared realization, when present."""
-    params = regime.get("run_parameters", {})
-    if "realization_seeds" not in params:
-        return
-    try:
-        ids, seeds = params["regime_ids"], params["realization_seeds"]
-        expected = {(name, seed) for name in ids for seed in seeds}
-        draws = regime["realization_summaries"]
-        if (
-            not seeds
-            or any(type(seed) is not int or seed < 0 for seed in seeds)
-            or len(set(seeds)) != len(seeds)
-            or len(draws) != len(expected)
-            or {(r["regime_id"], r["realization_seed"]) for r in draws} != expected
-        ):
-            raise ValueError("incomplete realization grid")
-        for name in ids:
-            summary = regime["regime_summaries"][name]
-            tail = max(
-                _number(r["one_sided_p"], "one_sided_p", 0, 1)
-                for r in draws
-                if r["regime_id"] == name
-            )
-            if (
-                summary["n_realizations"] != len(seeds)
-                or summary["realization_seeds"] != seeds
-                or summary[REGIME_P_FIELD] != tail
-            ):
-                raise ValueError(f"{name} disagrees with realization tails or seeds")
-    except (KeyError, TypeError, ValueError) as exc:
-        raise MultiplicityLedgerError(
-            f"inconsistent primary regime results: {exc}"
-        ) from exc
-
-
 def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
     """Enumerate the prespecified regime and lane comparisons with a bootstrap p.
 
@@ -229,21 +174,15 @@ def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
     comparisons: list[Comparison] = []
 
     regime = read_comparison_artifact(runs / "aif_regime_search.json")
-    regime_run_parameters = regime.get("run_parameters", {})
-    regime_n_boot = (
-        int(regime_run_parameters["n_boot"])
-        if isinstance(regime_run_parameters, dict) and "n_boot" in regime_run_parameters
-        else None
-    )
-    regime_summaries = regime.get("regime_summaries", {})
-    if not isinstance(regime_summaries, dict):  # pragma: no cover - defensive
+    try:
+        validate_regimes(regime)
+        regime_n_boot = regime.get("run_parameters", {}).get("n_boot")
+        regime_summaries = regime.get("regime_summaries", {})
+        _require(isinstance(regime_summaries, dict), "malformed regime_summaries")
+    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         raise MultiplicityLedgerError(
-            "aif_regime_search.json regime_summaries malformed"
-        )
-    _primary_roster(
-        regime_run_parameters, "regime_ids", regime_summaries, REGIME_P_FIELD
-    )
-    _primary_realizations(regime)
+            f"inconsistent primary regime results: {exc}"
+        ) from exc
     for regime_id in sorted(regime_summaries):
         summary = regime_summaries[regime_id]
         if not isinstance(summary, dict) or REGIME_P_FIELD not in summary:
@@ -256,7 +195,7 @@ def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
                 mean_advantage_nats=float(summary.get("mean_advantage_nats", 0.0)),
                 clustered_ci_low=float(summary.get("min_clustered_ci_low", 0.0)),
                 one_sided_p=_number(summary[REGIME_P_FIELD], REGIME_P_FIELD, 0, 1),
-                individually_clears=bool(summary.get("gate_clears", False)),
+                individually_clears=_flag(summary, "gate_clears"),
                 n_holdout_travellers=None,
                 n_boot=regime_n_boot,
                 min_advantage_nats=(
@@ -268,16 +207,15 @@ def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
         )
 
     sota = read_comparison_artifact(runs / "sota_program_gate.json")
-    sota_run_parameters = sota.get("run_parameters", {})
-    sota_n_boot = (
-        int(sota_run_parameters["n_boot"])
-        if isinstance(sota_run_parameters, dict) and "n_boot" in sota_run_parameters
-        else None
-    )
-    lanes = sota.get("lanes", {})
-    if not isinstance(lanes, dict):  # pragma: no cover - defensive
-        raise MultiplicityLedgerError("sota_program_gate.json lanes malformed")
-    _primary_roster(sota_run_parameters, "lanes", lanes, "one_sided_p")
+    try:
+        validate_lanes(sota)
+        sota_n_boot = sota.get("run_parameters", {}).get("n_boot")
+        lanes = sota.get("lanes", {})
+        _require(isinstance(lanes, dict), "malformed lanes")
+    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
+        raise MultiplicityLedgerError(
+            f"inconsistent primary lane results: {exc}"
+        ) from exc
     for lane_id in sorted(lanes):
         lane = lanes[lane_id]
         if not isinstance(lane, dict) or "one_sided_p" not in lane:
@@ -292,7 +230,7 @@ def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
                 ),
                 clustered_ci_low=float(lane.get("clustered_ci_low", 0.0)),
                 one_sided_p=_number(lane["one_sided_p"], "one_sided_p", 0, 1),
-                individually_clears=bool(lane.get("aif_beats_strongest_fair", False)),
+                individually_clears=_flag(lane, "aif_beats_strongest_fair"),
                 n_holdout_travellers=(
                     int(lane["n_holdout_travellers"])
                     if "n_holdout_travellers" in lane
@@ -309,7 +247,7 @@ def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
 
     try:
         comparisons.extend(_diagnostic_comparisons(runs, regime, sota))
-    except (KeyError, TypeError, ValueError) as exc:
+    except (KeyError, TypeError, ValueError, ArithmeticError) as exc:
         raise MultiplicityLedgerError(
             f"incomplete diagnostic comparisons; regenerate producers: {exc}"
         ) from exc
@@ -318,7 +256,14 @@ def enumerate_comparison_family(runs_dir: str | Path) -> list[Comparison]:
             "no AIF-vs-fair comparisons exposed a one-sided bootstrap p-value; "
             "regenerate aif_regime_search.json and sota_program_gate.json"
         )
-    return comparisons
+    # Recover the unique count from a validated historical six-place grid
+    # before applying thresholds or corrections, just as for new producers.
+    return [
+        replace(c, one_sided_p=bootstrap_tail(c.one_sided_p, c.n_boot, exact=False))
+        if c.n_boot is not None
+        else c
+        for c in comparisons
+    ]
 
 
 def comparison_source_hashes(runs_dir: str | Path) -> dict[str, str]:
@@ -359,16 +304,27 @@ def _diagnostic_comparisons(runs: Path, regime: dict, sota: dict) -> list[Compar
             "leaderboard_csv_sha256"
         ):
             raise ValueError("SOTA diagnostic CSV is stale or unbound")
+        if "comparison_precision" in sota:
+            _expect(grid, comparison_precision="producer")
+        validate_lanes(grid, diagnostic=True)
         rows = grid["diagnostic_lanes"]
         run = grid["run_parameters"]
+        if parameters.get("canonical") and "schema" in sota:
+            from .sota_stressors import diagnostic_cell_ids
+
+            _expect(parameters, diagnostic_lanes=list(diagnostic_cell_ids()))
+            _expect(run, diagnostic=True, canonical=False, n_boot=parameters["n_boot"])
+        _expect(
+            grid,
+            expected_cell_count=len(expected),
+            scored_cell_count=len(expected),
+            all_diagnostic_lanes_scored=True,
+        )
         if (
             not expected
             or len(set(expected)) != len(expected)
             or set(rows) != set(expected)
             or run["lanes"] != expected
-            or grid["expected_cell_count"] != len(expected)
-            or grid["scored_cell_count"] != len(expected)
-            or not grid["all_diagnostic_lanes_scored"]
         ):
             raise ValueError("SOTA diagnostic cell set is incomplete")
         for lane_id in sorted(rows):
@@ -384,7 +340,7 @@ def _diagnostic_comparisons(runs: Path, regime: dict, sota: dict) -> list[Compar
                     clustered_ci_low=float(lane["clustered_ci_low"]),
                     clustered_ci_high=float(lane["clustered_ci_high"]),
                     one_sided_p=_number(lane["one_sided_p"], "one_sided_p", 0, 1),
-                    individually_clears=bool(lane["aif_beats_strongest_fair"]),
+                    individually_clears=_flag(lane, "aif_beats_strongest_fair"),
                     n_holdout_travellers=int(lane["n_holdout_travellers"]),
                     n_boot=int(run["n_boot"]),
                 )
@@ -394,7 +350,9 @@ def _diagnostic_comparisons(runs: Path, regime: dict, sota: dict) -> list[Compar
 
         search_digest = _artifact_sha256(runs / "aif_regime_search.json")
         regime_gate = read_comparison_artifact(runs / "aif_regime_sota_gate.json")
-        if regime_gate != gate_payload(regime, search_artifact_sha256=search_digest):
+        if json.dumps(regime_gate, sort_keys=True) != json.dumps(
+            gate_payload(regime, search_artifact_sha256=search_digest), sort_keys=True
+        ):
             raise ValueError(
                 "AIF regime gate is stale or inconsistent with its search family"
             )
@@ -403,42 +361,11 @@ def _diagnostic_comparisons(runs: Path, regime: dict, sota: dict) -> list[Compar
             runs / "aif_regime_diagnostic_repetitions.csv"
         ) != diagnostic.get("leaderboard_csv_sha256"):
             raise ValueError("AIF diagnostic CSV is stale or unbound")
+        validate_regimes(diagnostic, diagnostic=True)
         run = diagnostic["run_parameters"]
-        ids, seeds = run["regime_ids"], run["realization_seeds"]
-        realizations = diagnostic["realization_summaries"]
         summaries = diagnostic["regime_summaries"]
-        expected = {(name, seed) for name in ids for seed in seeds}
-        actual = {(row["regime_id"], row["realization_seed"]) for row in realizations}
-        if (
-            not ids
-            or not seeds
-            or len(set(ids)) != len(ids)
-            or len(set(seeds)) != len(seeds)
-            or set(summaries) != set(ids)
-            or actual != expected
-            or len(realizations) != len(expected)
-            or diagnostic["expected_realization_count"] != len(expected)
-            or diagnostic["scored_realization_count"] != len(expected)
-            or not diagnostic["all_realizations_scored"]
-        ):
-            raise ValueError("AIF diagnostic repetition set is incomplete")
         for regime_id in sorted(summaries):
             summary = summaries[regime_id]
-            rows = [row for row in realizations if row["regime_id"] == regime_id]
-            if (
-                summary["n_realizations"] != len(seeds)
-                or summary["realization_seeds"] != seeds
-                or _number(summary[REGIME_P_FIELD], REGIME_P_FIELD, 0, 1)
-                != max(_number(row["one_sided_p"], "one_sided_p", 0, 1) for row in rows)
-                or bool(summary["gate_clears"])
-                != (
-                    bool(summary["eligible_for_regime_sota"])
-                    and all(bool(row["realization_clears"]) for row in rows)
-                )
-            ):
-                raise ValueError(
-                    f"AIF diagnostic conjunction inconsistent: {regime_id}"
-                )
             comparisons.append(
                 Comparison(
                     comparison_id=f"aif_regime_diagnostic::{regime_id}",
@@ -448,7 +375,7 @@ def _diagnostic_comparisons(runs: Path, regime: dict, sota: dict) -> list[Compar
                     min_advantage_nats=float(summary["min_advantage_nats"]),
                     clustered_ci_low=float(summary["min_clustered_ci_low"]),
                     one_sided_p=float(summary[REGIME_P_FIELD]),
-                    individually_clears=bool(summary["gate_clears"]),
+                    individually_clears=_flag(summary, "gate_clears"),
                     n_holdout_travellers=None,
                     n_boot=int(run["n_boot"]),
                 )
@@ -456,35 +383,237 @@ def _diagnostic_comparisons(runs: Path, regime: dict, sota: dict) -> list[Compar
     return comparisons
 
 
+def validate_ledger_decisions(data: dict) -> None:
+    """Verify internal arithmetic even when only the portable study files exist."""
+    if "source_artifact_sha256" in data:
+        hashes = data["source_artifact_sha256"]
+        _require(
+            isinstance(hashes, dict)
+            and hashes
+            and all(
+                isinstance(d, str) and re.fullmatch("[a-f0-9]{64}", d) and int(d, 16)
+                for d in hashes.values()
+            ),
+            "invalid source digest",
+        )
+    rows = data["comparisons"]
+    _require(isinstance(rows, list) and rows, "empty comparisons")
+    ids = [r["comparison_id"] for r in rows]
+    _require(len(set(ids)) == len(rows), "duplicate comparison_id")
+    for row in rows:
+        regime = row["family"] in {"aif_regime", "aif_regime_diagnostic"}
+        _require(
+            regime or row["family"] in {"sota_lane", "sota_diagnostic"},
+            "unknown comparison family",
+        )
+        _require(
+            re.fullmatch(
+                re.escape(row["family"]) + r"::[A-Za-z0-9_.-]+", row["comparison_id"]
+            ),
+            "comparison_id and family disagree",
+        )
+        if row.get("n_holdout_travellers") is not None:
+            _require(
+                type(row["n_holdout_travellers"]) is int
+                and row["n_holdout_travellers"] > 0,
+                "invalid n_holdout_travellers",
+            )
+        clear = _flag(row, "individually_clears")
+        _expect(row, uncorrected_significant=clear)
+        mean = _number(row["mean_advantage_nats"], "mean_advantage_nats")
+        _require(not clear or mean > 0, "nonpositive advantage on a clearance")
+        floor = _number(row["clustered_ci_low"], "clustered_ci_low")
+        _require(not clear or floor > 0, "nonpositive clustered_ci_low on a clearance")
+        # A regime aggregates lower bounds across realizations. Only a
+        # generator lane can supply the other endpoint of the same interval.
+        if row.get("clustered_ci_high") is not None:
+            _require(not regime, "unexpected clustered_ci_high for a regime")
+            _number(row["clustered_ci_high"], "clustered_ci_high", floor)
+    clearers = [r["comparison_id"] for r in rows if r["individually_clears"]]
+    groups = comparison_group_counts(rows)
+    _expect(
+        data,
+        family_size=len(rows),
+        group_counts=groups,
+        n_individually_clearing=len(clearers),
+        n_uncorrected_significant=len(clearers),
+    )
+    _expect(
+        data["headline"], n_uncorrected_clearers=len(clearers), clearer_ids=clearers
+    )
+    if "primary_individual" in data:
+        _expect(
+            data,
+            primary_individual=sum(
+                groups.get(name, {}).get("individual", 0)
+                for name in ("aif_regime", "sota_lane")
+            ),
+        )
+    if "diagnostic_holm" in data:
+        _expect(
+            data,
+            diagnostic_holm=sum(
+                groups.get(name, {}).get("holm", 0)
+                for name in ("aif_regime_diagnostic", "sota_diagnostic")
+            ),
+        )
+    p = [_number(r["uncorrected_p"], "uncorrected_p", 0, 1) for r in rows]
+    exact = "probability_precision" in data or any("bootstrap_p" in row for row in rows)
+    if exact:
+        _expect(data, probability_precision="producer")
+        p = [_number(row["bootstrap_p"], "bootstrap_p", 0, 1) for row in rows]
+        for row, raw in zip(rows, p, strict=True):
+            _expect(row, uncorrected_p=round(raw, 6))
+            if row.get("n_boot") is not None:
+                bootstrap_tail(raw, row["n_boot"])
+                _expect(row, p_resolution_floor=round(1 / (row["n_boot"] + 1), 6))
+    # Older portable ledgers have only the joint decisions. If any separate
+    # threshold fields are present, require and check the complete set.
+    eps = 0.0 if exact else 0.5e-6 + 1e-14
+    separate = (
+        bool({"n_primary", "n_diagnostic", "n_raw_below_alpha"} & data.keys())
+        or "n_meeting_threshold" in data["holm"]
+        or "n_meeting_threshold" in data["benjamini_hochberg"]
+        or any(
+            {"raw_below_alpha", "holm_meets_threshold", "bh_meets_threshold"}
+            & row.keys()
+            for row in rows
+        )
+    )
+    if separate:
+        alpha = _number(data["alpha"], "alpha", 0, 1)
+        for row, raw in zip(rows, p, strict=True):
+            below = _flag(row, "raw_below_alpha")
+            _require(
+                max(0, raw - eps) < alpha if below else min(1, raw + eps) >= alpha,
+                f"{row['comparison_id']} inconsistent raw_below_alpha",
+            )
+        _expect(
+            data,
+            n_raw_below_alpha=sum(row["raw_below_alpha"] for row in rows),
+            n_primary=sum(row["family"] in {"aif_regime", "sota_lane"} for row in rows),
+            n_diagnostic=sum(
+                row["family"] in {"aif_regime_diagnostic", "sota_diagnostic"}
+                for row in rows
+            ),
+        )
+    for label, block, threshold, adjust in (
+        ("holm", "holm", "alpha", holm_adjusted_pvalues),
+        ("bh", "benjamini_hochberg", "fdr_q", benjamini_hochberg_adjusted_pvalues),
+    ):
+        cutoff = _number(data[threshold], threshold, 0, 1)
+        # For summaries without full input precision, monotonicity of both
+        # corrections bounds the family-wide effect of display rounding.
+        lower = adjust([max(0.0, x - eps) for x in p])
+        upper = adjust([min(1.0, x + eps) for x in p])
+        survivors = []
+        for row, lo, hi in zip(rows, lower, upper, strict=True):
+            key = f"{label}_adjusted_p"
+            adj = _number(row[key], key, 0, 1)
+            if exact:
+                _expect(row, **{key: round(lo, 6)})
+            else:
+                lo, hi = max(lo, adj - eps), min(hi, adj + eps)
+            _require(lo <= hi, f"{row['comparison_id']} inconsistent {key}")
+            won = _flag(row, f"{label}_survives")
+            clear = row["individually_clears"]
+            if separate:
+                meets = _flag(row, f"{label}_meets_threshold")
+                _require(
+                    lo <= cutoff if meets else hi > cutoff,
+                    f"{row['comparison_id']} inconsistent {label}_meets_threshold",
+                )
+                _require(
+                    won == (meets and clear),
+                    f"{row['comparison_id']} inconsistent {label}_survives",
+                )
+            _require(
+                (clear and lo <= cutoff) if won else (not clear or hi > cutoff),
+                f"{row['comparison_id']} inconsistent {label}_survives",
+            )
+            if won:
+                survivors.append(row["comparison_id"])
+        _expect(data[block], n_survivors=len(survivors), survivor_ids=survivors)
+        if separate:
+            _expect(
+                data[block],
+                n_meeting_threshold=sum(
+                    row[f"{label}_meets_threshold"] for row in rows
+                ),
+            )
+        if label == "holm":
+            _expect(data["headline"], any_holm_survivor=bool(survivors))
+        else:
+            _expect(data[block], q=cutoff)
+
+
+def _replay_ledger(runs_dir: str | Path, ledger: dict) -> dict:
+    """Check every reported decision and numerical value against the sources."""
+    validate_ledger_decisions(ledger)
+    rebuilt = build_multiplicity_ledger(
+        runs_dir, runs_dir=runs_dir, alpha=ledger["alpha"], fdr_q=ledger["fdr_q"]
+    )
+    # The same table may have moved. Do not follow the saved host path.
+    # Compare the entire result, including losers, decisions and summaries.
+    rebuilt.pop("input_runs_dir")
+    _expect(ledger, **rebuilt)
+    return rebuilt
+
+
+def read_source_ledger(path: Path, *, allow_comparison_map: bool = False) -> dict:
+    """Reproduce any saved ledger, even if its version or hashes were removed."""
+    if not path.is_file():
+        return {}
+    ledger = read_comparison_artifact(path)
+    # A standalone regime diagnostic can join a bare comparison map when
+    # neither half supplies a study. A full family must always be replayed.
+    if (
+        allow_comparison_map
+        and set(ledger) == {"comparisons"}
+        and not (path.parent / "sota_program_gate.json").exists()
+    ):
+        return ledger
+    try:
+        _replay_ledger(path.parent, ledger)
+    except (KeyError, ValueError, TypeError, ArithmeticError, AttributeError) as exc:
+        raise MultiplicityLedgerError(f"inconsistent source ledger: {exc}") from exc
+    return ledger
+
+
 def diagnostic_family_evidence(runs_dir: str | Path, ledger: dict) -> dict:
     """Report current joint-family custody, without promoting any scientific gate."""
     try:
-        comparisons = enumerate_comparison_family(runs_dir)
-        expected = {c.comparison_id for c in comparisons}
-        recorded = {row["comparison_id"] for row in ledger.get("comparisons", [])}
-        hashes = comparison_source_hashes(runs_dir)
+        rebuilt = _replay_ledger(runs_dir, ledger)
+        hashes = rebuilt["source_artifact_sha256"]
         complete = {
             "aif_regime_sota_gate.json",
             "aif_regime_diagnostic_repetitions.csv",
             "sota_program_robustness_grid.json",
             "sota_program_robustness_grid.csv",
         } <= hashes.keys()
-        current = (
-            complete
-            and expected == recorded
-            and len(recorded) == ledger.get("family_size")
-            and hashes == ledger.get("source_artifact_sha256")
+        current = complete and hashes == comparison_source_hashes(runs_dir)
+        ids = sorted(
+            row["comparison_id"]
+            for row in rebuilt["comparisons"]
+            if "diagnostic" in row["family"]
         )
-        ids = sorted(c.comparison_id for c in comparisons if "diagnostic" in c.family)
         return {
             "status": "current_joint_family" if current else "unavailable_or_stale",
             "current": current,
             "diagnostic_comparison_ids": ids,
             "diagnostic_comparison_count": len(ids),
-            "family_size": len(expected),
+            "family_size": rebuilt["family_size"],
             "source_artifact_sha256": ledger.get("source_artifact_sha256", {}),
         }
-    except (OSError, MultiplicityLedgerError, KeyError, TypeError, ValueError) as exc:
+    except (
+        OSError,
+        MultiplicityLedgerError,
+        KeyError,
+        TypeError,
+        ValueError,
+        ArithmeticError,
+        AttributeError,
+    ) as exc:
         return {"status": "unavailable_or_stale", "current": False, "reason": str(exc)}
 
 
@@ -544,13 +673,31 @@ def _verified_sign_grid(data: dict) -> tuple[int, bool, float]:
             set(cells) == {(seed, level) for seed in seeds for level in levels},
             "incomplete grid",
         )
-        noisy_fractions = []
+        noisy_fractions, noisy_sd, means = [], [], []
         for r in summary:
             values = [cells[seed, r["eps"]] for seed in seeds]
             fraction = sum(v > 0 for v in values) / len(seeds)
             _expect(r, n_generator_draws=len(seeds), fraction_draws_positive=fraction)
+            mean = math.fsum(values) / len(values)
+            deviation = stdev(values) if len(values) > 1 else 0.0
+            means.append(mean)
+            _expect(
+                r,
+                mean_advantage_nats=mean,
+                between_draw_sd_nats=deviation,
+                between_draw_min_nats=min(values),
+                between_draw_max_nats=max(values),
+            )
             if r["eps"] > 0:
                 noisy_fractions.append(fraction)
+                noisy_sd.append(deviation)
+        _expect(
+            data,
+            cross_realization_max_between_draw_sd=max(noisy_sd, default=0.0),
+            cross_realization_advantage_monotone_mean=all(
+                b >= a - 1e-9 for a, b in pairwise(means)
+            ),
+        )
         minimum = min(noisy_fractions, default=0.0)
         _expect(
             data,
@@ -572,7 +719,9 @@ def _partial_observability_entry(
     path = runs_dir / "partial_observability_analysis.json"
     data = read_comparison_artifact(path)
     n_draws, sign_stable, min_fraction_positive = _verified_sign_grid(data)
-    max_noise_advantage = float(data.get("max_noise_advantage_nats", 0.0))
+    max_noise_advantage = _number(
+        data.get("max_noise_advantage_nats", 0.0), "max_noise_advantage_nats"
+    )
     # Probability of unanimity in one direction conditional on a fixed count
     # under independent, equally likely signs. Selection is not adjusted here.
     sign_test_bound = 0.5**n_draws if n_draws > 0 else 1.0
@@ -643,6 +792,8 @@ def build_multiplicity_ledger(
 
     root = Path(project_root)
     runs = Path(runs_dir) if runs_dir is not None else root / "output" / "runs"
+    _require(0 < _number(alpha, "alpha", 0, 1) <= 1, "nonpositive alpha")
+    _number(fdr_q, "fdr_q", 0, 1)
     comparisons = enumerate_comparison_family(runs)
     comparisons = sorted(comparisons, key=lambda c: c.comparison_id)
 
@@ -657,8 +808,8 @@ def build_multiplicity_ledger(
                 "comparison_id": comp.comparison_id,
                 "family": comp.family,
                 "description": comp.description,
-                "mean_advantage_nats": round(comp.mean_advantage_nats, 6),
-                "clustered_ci_low": round(comp.clustered_ci_low, 6),
+                "mean_advantage_nats": comp.mean_advantage_nats,
+                "clustered_ci_low": comp.clustered_ci_low,
                 "uncorrected_p": round(comp.one_sided_p, 6),
                 "bootstrap_p": comp.one_sided_p,
                 # Threshold-only decisions use the same precision as the gate.
@@ -707,15 +858,11 @@ def build_multiplicity_ledger(
         # pairing them would imply a false single-comparison interval.
         if comp.family in {"sota_lane", "sota_diagnostic"}:
             rows[-1]["clustered_ci_high"] = (
-                round(comp.clustered_ci_high, 6)
-                if comp.clustered_ci_high is not None
-                else None
+                comp.clustered_ci_high if comp.clustered_ci_high is not None else None
             )
         if comp.family in {"aif_regime", "aif_regime_diagnostic"}:
             rows[-1]["min_advantage_nats"] = (
-                round(comp.min_advantage_nats, 6)
-                if comp.min_advantage_nats is not None
-                else None
+                comp.min_advantage_nats if comp.min_advantage_nats is not None else None
             )
 
     family_size = len(comparisons)

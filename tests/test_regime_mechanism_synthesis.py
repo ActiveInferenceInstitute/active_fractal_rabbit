@@ -218,3 +218,34 @@ def test_synthesis_reads_live_multiplicity_and_regime_search_when_present(
     # fires first), but the join itself is proven by not raising/defaulting silently.
     assert row["holm_survives"] is True
     assert row["mechanism_verdict"] == "trivial_by_construction"
+
+
+def test_first_draw_identity_uses_unrounded_producer_losses(tmp_path):
+    from active_fractal_rabbit.aif_regime_search import run_and_write_aif_regime_search
+
+    ids = ("symmetric_noise_045",)
+    payload, paths = run_and_write_aif_regime_search(
+        CONFIG,
+        tmp_path,
+        n_travellers=10,
+        n_boot=20,
+        regime_ids=ids,
+        realization_seeds=(20260625,),
+        diagnostic_realization_seeds=(2026,),
+    )
+
+    def first():
+        result = run_regime_mechanism_synthesis(
+            CONFIG,
+            regime_ids=ids,
+            n_travellers=10,
+            n_boot=20,
+            regime_search_path=paths["search"],
+            multiplicity_ledger_path=tmp_path / "absent.json",
+        )
+        return result["regimes"][0]["diagnostic_is_first_draw"]
+
+    assert first()
+    payload["realization_summaries"][0]["best_aif_loss"] += 1e-8
+    paths["search"].write_text(json.dumps(payload))
+    assert not first()

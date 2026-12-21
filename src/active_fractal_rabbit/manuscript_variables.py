@@ -10,6 +10,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from .multiplicity_ledger import read_source_ledger
 from .config import load_config
 from .sota_program_harness import canonical_run_parameter_violations
 from .variable_provenance import (
@@ -113,7 +114,9 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
     aif_regime_gate = _read_json(
         root / "output" / "runs" / "aif_regime_sota_gate.json", {}
     )
-    multiplicity = _read_json(root / "output" / "runs" / "multiplicity_ledger.json", {})
+    multiplicity = read_source_ledger(
+        root / "output" / "runs" / "multiplicity_ledger.json"
+    )
     _aif_regime_search = _read_json(
         root / "output" / "runs" / "aif_regime_search.json", {}
     )

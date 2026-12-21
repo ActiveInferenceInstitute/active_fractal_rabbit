@@ -265,3 +265,63 @@ def test_sparsity_table_distinguishes_adjacent_masses_at_four_decimals():
 
     table = _sparsity_table([level(2, 0.1112), level(4, 0.1113)])
     assert table.index("0.1113") < table.index("0.1112")
+
+
+@pytest.mark.parametrize(
+    "stale",
+    [
+        "mean_advantage_nats",
+        "between_draw_sd_nats",
+        "between_draw_min_nats",
+        "between_draw_max_nats",
+        "cross_realization_max_between_draw_sd",
+        "cross_realization_advantage_monotone_mean",
+    ],
+)
+def test_sign_check_recomputes_each_display_statistic(tmp_path, stale):
+    _summary(tmp_path, draws=10, unanimous=True)
+    path = tmp_path / "output/runs/partial_observability_analysis.json"
+    payload = json.loads(path.read_text())
+    target = (
+        payload if stale.startswith("cross_") else payload["cross_realization_rows"][0]
+    )
+    target[stale] = False if stale.endswith("monotone_mean") else -0.25
+    path.write_text(json.dumps(payload))
+    with pytest.raises(MultiplicityLedgerError, match="draw"):
+        build_multiplicity_ledger(tmp_path)
+
+
+def test_recover_unambiguous_six_place_bootstrap_counts_before_adjusting(tmp_path):
+    _summary(tmp_path)
+    path = tmp_path / "output/runs/sota_program_gate.json"
+    source = json.loads(path.read_text())
+    source["run_parameters"] = {"n_boot": 2000, "lanes": list(source["lanes"])}
+    exact = 1 / 2001
+    source["lanes"]["positive"]["one_sided_p"] = round(exact, 6)
+    path.write_text(json.dumps(source))
+    cutoff = (exact + round(exact, 6)) / 2
+    record = build_multiplicity_ledger(tmp_path, alpha=cutoff)
+    _ledger(record)
+    positive = next(
+        r for r in record["comparisons"] if r["comparison_id"].endswith("::positive")
+    )
+    assert positive["bootstrap_p"] == exact
+    assert positive["raw_below_alpha"] is True
+
+
+def test_portable_reader_rejects_display_probability_in_place_of_exact_tail(tmp_path):
+    _summary(tmp_path)
+    path = tmp_path / "output/runs/sota_program_gate.json"
+    source = json.loads(path.read_text())
+    source["run_parameters"] = {"n_boot": 2000, "lanes": list(source["lanes"])}
+    source["lanes"]["negative"]["one_sided_p"] = 1801 / 2001
+    path.write_text(json.dumps(source))
+    record = build_multiplicity_ledger(tmp_path)
+    _ledger(record)
+    negative = next(
+        r for r in record["comparisons"] if r["comparison_id"].endswith("::negative")
+    )
+    assert negative["bootstrap_p"] != negative["uncorrected_p"]
+    negative["bootstrap_p"] = negative["uncorrected_p"]
+    with pytest.raises(ValueError, match="resample"):
+        _ledger(record)
