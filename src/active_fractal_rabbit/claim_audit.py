@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from .artifact_checks import _unique_object
 from .claim_ledger import CLAIM_LEDGER_PATH
 from .eval_contract import _any_marker_at_word_boundary
 
@@ -385,7 +386,11 @@ def audit_claims(
 
     numeric_report = _verify_ledger_numeric_content(root, ledger_rows)
     if strict_numeric:
-        violations.extend(numeric_report["violations"])
+        violations.extend(
+            issue
+            for issue in numeric_report["violations"]
+            if issue not in path_report["violations"]
+        )
         if (
             not path_report["violations"]
             and numeric_report["claims_checked_for_numeric_content"] == 0
@@ -615,7 +620,7 @@ def _extract_claim_numbers(text: str) -> list[float]:
     """Best-effort extraction of literal numeric results asserted in claim prose."""
 
     numbers: list[float] = []
-    for match in _CLAIM_NUMBER_RE.finditer(text):
+    for match in _CLAIM_NUMBER_RE.finditer(text.replace("−", "-")):
         try:
             numbers.append(float(match.group(1)))
         except ValueError:  # pragma: no cover - regex guarantees a parseable numeral
@@ -647,7 +652,9 @@ _METRIC_BINDING = re.compile(r"\bmetric\s+`([^`]+)`")
 def _verify_named_metric(root: Path, source: str, field: str, stated: float) -> dict:
     """Bind a deterministic fixture statistic to a single field at six decimals."""
     try:
-        payload = json.loads((root / source).read_bytes())
+        payload = json.loads(
+            (root / source).read_bytes(), object_pairs_hook=_unique_object
+        )
         value = payload.get(field) if isinstance(payload, dict) else None
     except (ValueError, OSError):
         value = None
@@ -686,18 +693,27 @@ def _verify_ledger_numeric_content(
             continue
         if not claim_numbers:
             continue
-        json_paths = []
-        for raw in _BACKTICK_PATH_RE.findall(row["source"]):
-            candidate = raw.strip().split("::", 1)[0]
-            if candidate.endswith(".json") and (root / candidate).is_file():
-                json_paths.append(candidate)
-        if not json_paths:
-            continue
-        claims_checked += 1
+        cited = [
+            raw.strip().split("::", 1)[0]
+            for raw in _BACKTICK_PATH_RE.findall(row["source"])
+        ]
+        json_paths = [path for path in cited if path.endswith(".json")]
         if fields:
+            # Count citations before testing existence. An absent second file
+            # must not turn an ambiguous measurement into a single binding.
             if len(json_paths) != 1:
                 violations.append(f"metric {fields[0]} requires one JSON file")
                 continue
+            source = root / json_paths[0]
+            if not source.resolve().is_relative_to(root.resolve()):
+                violations.append(f"metric {fields[0]} requires a local JSON file")
+                continue
+            if not source.is_file():
+                violations.append(
+                    f"claim ledger cites missing local path: {json_paths[0]}"
+                )
+                continue
+            claims_checked += 1
             check = _verify_named_metric(
                 root, json_paths[0], fields[0], claim_numbers[0]
             )
@@ -707,6 +723,10 @@ def _verify_ledger_numeric_content(
                     f"{json_paths[0]} metric {fields[0]} differs from stated {claim_numbers[0]}"
                 )
             continue
+        json_paths = [path for path in json_paths if (root / path).is_file()]
+        if not json_paths:
+            continue
+        claims_checked += 1
         artifact_numbers: set[float] = set()
         for json_path in json_paths:
             try:
