@@ -46,8 +46,12 @@ def main() -> int:
     parser.add_argument("--spatial-bins", type=int, default=DEFAULT_SPATIAL_BINS)
     parser.add_argument("--n-boot", type=int, default=DEFAULT_N_BOOT)
     parser.add_argument("--boot-seed", type=int, default=DEFAULT_BOOT_SEED)
-    parser.add_argument("--diagnostic-lane", action="append", choices=DIAGNOSTIC_STRESSOR_LANES)
-    parser.add_argument("--diagnostic-n-boot", type=int, default=DEFAULT_DIAGNOSTIC_N_BOOT)
+    parser.add_argument(
+        "--diagnostic-lane", action="append", choices=DIAGNOSTIC_STRESSOR_LANES
+    )
+    parser.add_argument(
+        "--diagnostic-n-boot", type=int, default=DEFAULT_DIAGNOSTIC_N_BOOT
+    )
     args = parser.parse_args()
 
     out_dir = ROOT / args.out_dir
@@ -59,7 +63,9 @@ def main() -> int:
         spatial_bins=args.spatial_bins,
         n_boot=args.n_boot,
         boot_seed=args.boot_seed,
-        diagnostic_lane_ids=tuple(args.diagnostic_lane) if args.diagnostic_lane else None,
+        diagnostic_lane_ids=tuple(args.diagnostic_lane)
+        if args.diagnostic_lane
+        else None,
         diagnostic_n_boot=args.diagnostic_n_boot,
     )
 
@@ -85,7 +91,7 @@ def main() -> int:
             print(f"  - {reason}")
     else:
         print(
-            "Gate CLEARED: AIF beats strongest fair baseline on BOTH lanes, CI-separated."
+            "Gate CLEARED: AIF beats strongest fair baseline on all canonical lanes, CI-separated."
         )
     return 0
 

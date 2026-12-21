@@ -48,6 +48,55 @@ def run_bounded_diagnostic_analyses(dataset, inference_config) -> dict[str, obje
     }
 
 
+def _integrity_ranges(protocol: dict, mid: str) -> str:
+    """Describe directions of the marginal AUC ranges over injection seeds."""
+    names = {
+        "teleport": "teleport",
+        "label_flip": "label flip",
+        "drift": "cyclic shift",
+    }
+    directions = {
+        "reference_above": "the reference AUC range was higher",
+        "markov_above": "the Markov AUC range was higher",
+        "overlap": "the AUC ranges overlapped",
+    }
+    grouped = {key: [] for key in directions}
+    for mode, name in names.items():
+        direction = protocol["per_mode"][mode][mid]["marginal_direction"]
+        grouped[direction].append(name)
+    clauses = []
+    for direction, modes in grouped.items():
+        if modes:
+            label = "all stressors" if len(modes) == len(names) else " and ".join(modes)
+            clauses.append(f"{directions[direction]} for {label}")
+    if len(clauses) == 1:
+        return clauses[0]
+    return ", ".join(clauses[:-1]) + ", and " + clauses[-1]
+
+
+def integrity_summary(fixture: dict, external: dict) -> str:
+    """State mid-rate separation explicitly for each protocol and lane."""
+    sentences = []
+    for source, payload in (("fixture", fixture), ("external simulation", external)):
+        if payload.get("status") != "completed":
+            sentences.append(f"The {source} did not run.")
+            continue
+        if payload.get("protocol") != "reported_prefix_v1":
+            sentences.append(
+                f"The {source} has no comparable reported-prefix analysis."
+            )
+            continue
+
+        mid = f"{payload['mid_rate']:.4f}"
+        primary = _integrity_ranges(payload, mid)
+        sensitivity = _integrity_ranges(payload["clean_fit_sensitivity"], mid)
+        sentences.append(
+            f"On the {source} at the middle rate, {primary}."
+            f" With the reference fitted to all clean reports, {sensitivity}."
+        )
+    return " ".join(sentences)
+
+
 def run_and_write_forward_gates(
     project_root: str | Path,
     *,
@@ -193,6 +242,14 @@ def run_and_write_forward_gates(
         if all(row["status"] == "completed" for row in rows if row["lane"] == "fixture")
         else "partial",
         "canonical_fixture_artifacts": canonical_paths,
+        "integrity_summary": integrity_summary(
+            json.loads(poison_output.read_text(encoding="utf-8")),
+            json.loads(
+                (runs / "poisoning_robustness_external.json").read_text(
+                    encoding="utf-8"
+                )
+            ),
+        ),
         "rows": rows,
         "fixture_completed_count": sum(
             1
@@ -304,7 +361,7 @@ def _metric_label(gate: str) -> str:
         "cross_generator_transfer": "short-run particle-beats-hard count",
         "efe_location_frontier": "location joint info share",
         "linkage_risk_frontier": "full-location linkage risk",
-        "poisoning_robustness": "teleport VFE AUC at mid-rate",
+        "poisoning_robustness": "teleport reference surprise AUC at mid-rate",
     }.get(gate, "metric")
 
 

@@ -276,6 +276,9 @@ def test_scope23_contract_one_bad_repeat_blocks_conjunction_and_keeps_worst_p():
     assert summary["gate_clears"] is False
     assert summary["one_sided_p_max"] == 0.9
     assert summary["min_advantage_nats"] == -0.1
+    winning.one_sided_p = 1 / 2001
+    summary = _regime_summaries([winning])["repeated"]
+    assert summary["one_sided_p_max"] == summary["one_sided_p_min"] == 1 / 2001
 
 
 def _dump(path, payload):
@@ -315,7 +318,8 @@ def _comparison_inputs(runs):
             "aif_beats_strongest_fair": False,
             "n_holdout_travellers": 3,
         }
-        for name, p in zip(ids, (0.001, 0.9))
+        # A marginal raw tail with a negative lower percentile remains a loss.
+        for name, p in zip(ids, (0.03, 0.9))
     }
     sota_csv = runs / "sota_program_robustness_grid.csv"
     sota_csv.parent.mkdir(parents=True, exist_ok=True)
@@ -326,7 +330,7 @@ def _comparison_inputs(runs):
     _dump(
         runs / "sota_program_robustness_grid.json",
         {
-            "run_parameters": {"lanes": ids, "n_boot": 2000},
+            "run_parameters": {"lanes": ids, "n_boot": 1999},
             "diagnostic_lanes": rows,
             "expected_cell_count": 2,
             "scored_cell_count": 2,
@@ -340,7 +344,11 @@ def _comparison_inputs(runs):
     _dump(
         runs / "sota_program_gate.json",
         {
-            "run_parameters": {"n_boot": 2000, "diagnostic_lanes": ids},
+            "run_parameters": {
+                "n_boot": 1999,
+                "lanes": ["canonical_loser"],
+                "diagnostic_lanes": ids,
+            },
             "lanes": {"canonical_loser": {**rows[ids[0]], "one_sided_p": 0.2}},
         },
     )
@@ -358,7 +366,7 @@ def _comparison_inputs(runs):
         "run_parameters": {
             "regime_ids": ["repeated"],
             "realization_seeds": [2026, 2027],
-            "n_boot": 2000,
+            "n_boot": 1999,
         },
         "regime_summaries": {"repeated": summary},
         "realization_summaries": [
@@ -366,12 +374,20 @@ def _comparison_inputs(runs):
                 "regime_id": "repeated",
                 "realization_seed": 2026,
                 "one_sided_p": 0.001,
+                "mean_difference_nats_fair_minus_aif": 0.06,
+                "clustered_ci_low": 0.01,
+                "clustered_ci_high": 0.11,
+                "leakage_floor_ok": True,
                 "realization_clears": True,
             },
             {
                 "regime_id": "repeated",
                 "realization_seed": 2027,
                 "one_sided_p": 0.6,
+                "mean_difference_nats_fair_minus_aif": -0.1,
+                "clustered_ci_low": -0.2,
+                "clustered_ci_high": 0.01,
+                "leakage_floor_ok": True,
                 "realization_clears": False,
             },
         ],
@@ -392,6 +408,10 @@ def _comparison_inputs(runs):
     ).hexdigest()
     canonical = {
         "one_sided_p_max": 0.04,
+        "min_advantage_nats": 0.02,
+        "n_realizations": 2,
+        "realization_seeds": [2019, 2020],
+        "eligible_for_regime_sota": True,
         "gate_clears": True,
         "mean_advantage_nats": 0.02,
         "min_clustered_ci_low": 0.001,
@@ -412,10 +432,28 @@ def _comparison_inputs(runs):
         "global_sota_boundary": "No scientific or publication qualification.",
         "controls": {},
         "regime_definitions": {},
-        "realization_summaries": [],
+        "realization_summaries": [
+            dict(
+                regime_id="canonical_win",
+                realization_seed=seed,
+                one_sided_p=p,
+                mean_difference_nats_fair_minus_aif=0.02,
+                clustered_ci_low=0.001,
+                clustered_ci_high=0.03,
+                leakage_floor_ok=True,
+                realization_clears=True,
+            )
+            for seed, p in zip([2019, 2020], [0.02, 0.04], strict=True)
+        ],
         "leaderboard_columns": [],
         "blocked_candidate_families": [],
-        "run_parameters": {"n_boot": 2000},
+        "run_parameters": {
+            # The two positive draws have zero and one nonpositive resamples.
+            # At B=49, both lower percentiles can be strictly positive.
+            "n_boot": 49,
+            "regime_ids": ["canonical_win"],
+            "realization_seeds": [2019, 2020],
+        },
         "diagnostic_repetitions": diagnostic,
         "regime_summaries": {"canonical_win": canonical},
     }
@@ -471,6 +509,55 @@ def test_scope23_contract_joint_family_includes_losers_without_resurrection_and_
 
 
 @pytest.mark.parametrize(
+    "artifact,container,roster,field",
+    [
+        ("sota_program_gate", "lanes", "lanes", "one_sided_p"),
+        ("aif_regime_search", "regime_summaries", "regime_ids", "one_sided_p_max"),
+    ],
+)
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "missing",
+        "no_row",
+        "duplicate",
+        "extra",
+        "malformed",
+        "boolean",
+        "negative",
+        "nan",
+    ],
+)
+def test_declared_primary_families_cannot_shrink_or_substitute_a_comparison(
+    tmp_path, artifact, container, roster, field, damage
+):
+    runs = tmp_path / "runs"
+    _comparison_inputs(runs)
+    path = runs / f"{artifact}.json"
+    source = json.loads(path.read_text())
+    rows = source[container]
+    declared = source["run_parameters"][roster] = list(rows)
+    row = rows[declared[0]]
+    if damage == "missing":
+        del row[field]
+    elif damage == "no_row":
+        rows.clear()
+    elif damage == "duplicate":
+        declared.append(declared[0])
+    elif damage == "extra":
+        rows["undeclared"] = row
+    elif damage == "malformed":
+        rows[declared[0]] = None
+    else:
+        row[field] = {"boolean": False, "negative": -0.1, "nan": float("nan")}[damage]
+    _dump(path, source)
+    if artifact == "aif_regime_search":
+        _bind_regime(runs)
+    with pytest.raises(MultiplicityLedgerError, match="primary"):
+        enumerate_comparison_family(runs)
+
+
+@pytest.mark.parametrize(
     "damage",
     [
         "missing_grid",
@@ -478,6 +565,9 @@ def test_scope23_contract_joint_family_includes_losers_without_resurrection_and_
         "missing_p",
         "missing_cell",
         "missing_repeat",
+        "missing_repeat_p",
+        "missing_regime_p",
+        "invalid_cell_p",
         "best_p_substitution",
     ],
 )
@@ -492,10 +582,12 @@ def test_scope23_contract_incomplete_diagnostic_family_refuses_instead_of_old_ni
         grid_path.unlink()
     elif damage == "stale_grid":
         grid_path.write_text(grid_path.read_text() + "\n")
-    elif damage in {"missing_p", "missing_cell"}:
+    elif damage in {"missing_p", "missing_cell", "invalid_cell_p"}:
         grid = json.loads(grid_path.read_text())
         if damage == "missing_p":
             del grid["diagnostic_lanes"]["reporting_gap_draw_2026"]["one_sided_p"]
+        elif damage == "invalid_cell_p":
+            grid["diagnostic_lanes"]["reporting_gap_draw_2026"]["one_sided_p"] = True
         else:
             del grid["diagnostic_lanes"]["reporting_gap_draw_2026"]
         _dump(grid_path, grid)
@@ -505,6 +597,10 @@ def test_scope23_contract_incomplete_diagnostic_family_refuses_instead_of_old_ni
         diagnostic = regime["diagnostic_repetitions"]
         if damage == "missing_repeat":
             diagnostic["realization_summaries"].pop()
+        elif damage == "missing_repeat_p":
+            del diagnostic["realization_summaries"][0]["one_sided_p"]
+        elif damage == "missing_regime_p":
+            del diagnostic["regime_summaries"]["repeated"]["one_sided_p_max"]
         else:
             diagnostic["regime_summaries"]["repeated"]["one_sided_p_max"] = 0.001
         _dump(regime_path, regime)
@@ -667,3 +763,513 @@ def test_scope23_contract_companion_damage_refuses_ledger_and_deepening(
     )
     assert online["realization_count"] == 7
     assert payload["predictive_gate_clears"] is False
+
+
+@pytest.mark.parametrize("diagnostic", [False, True])
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "undeclared_grid",
+        "boolean_seed",
+        "missing_low",
+        "invented_floor",
+        "claimed_win",
+        "incorrect_draw",
+        "wrong_mean",
+        "wrong_min",
+        "fake_eligibility",
+        "zero_draws",
+        "zero_tail",
+        "off_grid",
+        "string_gate",
+        "missing_draw_gate",
+        "missing_draw_lower",
+        "nonfinite_upper",
+    ],
+)
+def test_regime_grid_survives_no_rebound_contradiction(tmp_path, diagnostic, damage):
+    runs = tmp_path / "inputs"
+    _comparison_inputs(runs)
+    assert len(enumerate_comparison_family(runs)) == 5
+    path = runs / "aif_regime_search.json"
+    parent = json.loads(path.read_text())
+    data = parent["diagnostic_repetitions"] if diagnostic else parent
+    summary = next(iter(data["regime_summaries"].values()))
+    params = data["run_parameters"]
+    first, last = data["realization_summaries"]
+    if damage == "undeclared_grid":
+        del params["realization_seeds"]
+        data["realization_summaries"].pop()
+    elif damage == "boolean_seed":
+        params["realization_seeds"][0] = first["realization_seed"] = True
+        summary["realization_seeds"][0] = True
+    elif damage == "missing_low":
+        del summary["min_clustered_ci_low"]
+    elif damage == "invented_floor":
+        summary["min_clustered_ci_low"] = 0.003
+    elif damage == "claimed_win":
+        summary.update(gate_clears=True, min_clustered_ci_low=0.001)
+        last.update(clustered_ci_low=-0.01, realization_clears=False)
+    elif damage == "incorrect_draw":
+        first["clustered_ci_low"] = 0.0
+    elif damage == "wrong_mean":
+        summary["mean_advantage_nats"] += 0.002
+    elif damage == "wrong_min":
+        summary["min_advantage_nats"] += 0.002
+    elif damage == "fake_eligibility":
+        summary["eligible_for_regime_sota"] = False
+    elif damage == "zero_draws":
+        params["n_boot"] = 0
+    elif damage == "zero_tail":
+        first["one_sided_p"] = 0.0
+    elif damage == "off_grid":
+        first["one_sided_p"] = 0.0007
+    elif damage == "string_gate":
+        first["realization_clears"] = "false"
+    elif damage == "missing_draw_gate":
+        del first["realization_clears"]
+    elif damage == "missing_draw_lower":
+        del first["clustered_ci_low"]
+    elif damage == "nonfinite_upper":
+        first["clustered_ci_high"] = float("inf")
+    _dump(path, parent)
+    _bind_regime(runs)
+    with pytest.raises(MultiplicityLedgerError):
+        enumerate_comparison_family(runs)
+
+
+@pytest.mark.parametrize("diagnostic", [False, True])
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "missing_low",
+        "missing_gate",
+        "string_gate",
+        "fake_gate",
+        "bad_bounds",
+        "boolean_resamples",
+        "zero_resamples",
+        "zero_probability",
+        "off_grid",
+        "undeclared_roster",
+        "string_count",
+    ],
+)
+def test_declared_lane_stats_require_boolean_decisions_and_resample_grid(
+    tmp_path, diagnostic, damage
+):
+    runs = tmp_path / "inputs"
+    _comparison_inputs(runs)
+    assert len(enumerate_comparison_family(runs)) == 5
+    path = runs / (
+        "sota_program_robustness_grid.json" if diagnostic else "sota_program_gate.json"
+    )
+    obj = json.loads(path.read_text())
+    row = next(iter(obj["diagnostic_lanes" if diagnostic else "lanes"].values()))
+    params = obj["run_parameters"]
+    if damage == "missing_low":
+        del row["clustered_ci_low"]
+    elif damage == "missing_gate":
+        del row["aif_beats_strongest_fair"]
+    elif damage == "string_gate":
+        row["aif_beats_strongest_fair"] = "false"
+    elif damage == "fake_gate":
+        row["aif_beats_strongest_fair"] = True
+    elif damage == "bad_bounds":
+        row["clustered_ci_high"] = -0.2
+    elif damage == "zero_resamples":
+        params["n_boot"] = 0
+    elif damage == "boolean_resamples":
+        params["n_boot"] = True
+    elif damage == "zero_probability":
+        row["one_sided_p"] = 0.0
+    elif damage == "off_grid":
+        row["one_sided_p"] = 0.0011
+    elif damage == "undeclared_roster":
+        del params["lanes"]
+    elif damage == "string_count":
+        row["n_holdout_travellers"] = "3"
+    _dump(path, obj)
+    _bind_grid(runs)
+    with pytest.raises(MultiplicityLedgerError):
+        enumerate_comparison_family(runs)
+
+
+def test_exact_producer_controls_require_provenance_and_top_level_gate(tmp_path):
+    from copy import deepcopy
+    from active_fractal_rabbit.comparison_checks import validate_lanes, validate_regimes
+
+    selected = "high_motion_draw_2026"
+    lanes = robustness_diagnostic_payload(
+        run_diagnostic_robustness_suite(
+            _inference(),
+            n_travellers=6,
+            n_boot=31,
+            boot_seed=9,
+            lane_ids=(selected,),
+        )
+    )
+    validate_lanes(lanes, diagnostic=True)
+    for key in ("n_holdout_travellers", "provenance", "aif_loss", "leakage_floor_ok"):
+        altered = deepcopy(lanes)
+        del altered["diagnostic_lanes"][selected][key]
+        with pytest.raises((KeyError, ValueError)):
+            validate_lanes(altered, diagnostic=True)
+    for key in ("status", "gate_clears"):
+        altered = deepcopy(lanes)
+        del altered[key]
+        with pytest.raises((KeyError, ValueError)):
+            validate_lanes(altered, diagnostic=True)
+
+    search, _ = run_and_write_aif_regime_search(
+        ROOT / "configs/default.yaml",
+        tmp_path,
+        n_travellers=6,
+        n_boot=31,
+        boot_seed=9,
+        spatial_bins=3,
+        regime_ids=("identity_emission_collapse",),
+        realization_seeds=(20260625,),
+        diagnostic_realization_seeds=(2026, 2027),
+    )
+    validate_regimes(search)
+    for diagnostic in (False, True):
+        part = search["diagnostic_repetitions"] if diagnostic else search
+        for exact in (True, False):
+            declared = deepcopy(part)
+            if not exact:
+                del declared["comparison_precision"]
+            validate_regimes(declared, diagnostic=diagnostic)
+            for field in (
+                "n_travellers",
+                "split_seed",
+                "realization_seed",
+                "noise_seed",
+            ):
+                altered = deepcopy(declared)
+                altered["leaderboard_rows"][0][field] += 1
+                with pytest.raises(ValueError):
+                    validate_regimes(altered, diagnostic=diagnostic)
+            altered = deepcopy(declared)
+            altered["leaderboard_rows"].pop()
+            with pytest.raises(ValueError):
+                validate_regimes(altered, diagnostic=diagnostic)
+        if diagnostic:
+            altered = deepcopy(part)
+            altered["leaderboard_csv_sha256"] = "0" * 64
+            with pytest.raises(ValueError, match="CSV"):
+                validate_regimes(altered, diagnostic=True)
+    for keys in [
+        ("run_parameters", "canonical"),
+        ("run_parameters", "n_realizations"),
+        ("diagnostic_repetitions",),
+        ("realization_summaries", 0, "provenance"),
+        ("realization_summaries", 0, "provenance", "split"),
+        ("realization_summaries", 0, "split_seed"),
+        ("realization_summaries", 0, "n_holdout_travellers"),
+        ("status",),
+        ("best_cleared_regime_id",),
+        ("gate_clears",),
+        *(
+            ("regime_summaries", "identity_emission_collapse", key)
+            for key in (
+                "max_clustered_ci_high",
+                "all_leakage_floor_ok",
+                "regime_id",
+                "one_sided_p_min",
+            )
+        ),
+    ]:
+        altered = deepcopy(search)
+        target = altered
+        for key in keys[:-1]:
+            target = target[key]
+        del target[keys[-1]]
+        with pytest.raises((KeyError, ValueError)):
+            validate_regimes(altered)
+    for changes in (
+        {"status": "wrong"},
+        {"best_cleared_regime_id": "other"},
+        {"comparison_precision": False},
+    ):
+        with pytest.raises(ValueError):
+            validate_regimes(dict(search, **changes))
+
+
+@pytest.mark.parametrize("diagnostic", [False, True])
+def test_regime_checks_each_tail_against_its_own_two_percentiles(tmp_path, diagnostic):
+    runs = tmp_path / "inputs"
+    _comparison_inputs(runs)
+    assert len(enumerate_comparison_family(runs)) == 5
+    path = runs / "aif_regime_search.json"
+    data = json.loads(path.read_text())
+    source = data["diagnostic_repetitions"] if diagnostic else data
+    row = source["realization_summaries"][0]
+    name = row["regime_id"]
+    # Keep a positive interval and all derived fields. Only the same draw's
+    # tail rules it out. Other draws and summary envelopes cannot do this.
+    row["one_sided_p"] = 0.6
+    source["regime_summaries"][name]["one_sided_p_max"] = 0.6
+    _dump(path, data)
+    _bind_regime(runs)
+    with pytest.raises(MultiplicityLedgerError, match="percentile"):
+        enumerate_comparison_family(runs)
+
+
+@pytest.mark.parametrize("original", ["canonical_win_2020", "reporting_gap_draw_2026"])
+def test_incompatible_original_synthetic_fixture_intervals_are_rejected(
+    tmp_path, original
+):
+    """Retain the two impossible B=1999 records as explicit negative controls."""
+    runs = tmp_path / "inputs"
+    _comparison_inputs(runs)
+    if original == "canonical_win_2020":
+        path = runs / "aif_regime_search.json"
+        data = json.loads(path.read_text())
+        data["run_parameters"]["n_boot"] = 1999
+        row = data["realization_summaries"][1]
+        assert row["regime_id"] == "canonical_win" and row["realization_seed"] == 2020
+        assert row["one_sided_p"] == 0.04
+        assert (row["clustered_ci_low"], row["clustered_ci_high"]) == (0.001, 0.03)
+        _dump(path, data)
+        _bind_regime(runs)
+    else:
+        path = runs / "sota_program_robustness_grid.json"
+        data = json.loads(path.read_text())
+        assert data["run_parameters"]["n_boot"] == 1999
+        rows = data["diagnostic_lanes"]
+        row = rows[original]
+        row["one_sided_p"] = 0.001
+        assert (row["clustered_ci_low"], row["clustered_ci_high"]) == (-0.1, 0.1)
+        csv = path.with_suffix(".csv")
+        csv.write_text(
+            "lane,one_sided_p\n"
+            + "".join(
+                f"{name},{rows[name]['one_sided_p']}\n"
+                for name in data["run_parameters"]["lanes"]
+            )
+        )
+        data["leaderboard_csv_sha256"] = hashlib.sha256(csv.read_bytes()).hexdigest()
+        _dump(path, data)
+        _bind_grid(runs)
+    with pytest.raises(MultiplicityLedgerError, match="percentile"):
+        enumerate_comparison_family(runs)
+
+
+@pytest.fixture(scope="module")
+def locked_diagnostic():
+    return robustness_diagnostic_payload(
+        run_diagnostic_robustness_suite(
+            _inference(),
+            n_travellers=6,
+            n_boot=31,
+            boot_seed=9,
+            lane_ids=("high_motion_draw_2026",),
+        )
+    )
+
+
+@pytest.mark.parametrize(
+    "path,value",
+    [
+        ("n_holdout_travellers", 1),
+        ("n_holdout_travellers", 6),
+        ("n_holdout_travellers", 3),
+        ("n_travellers", 7),
+        ("definition.split_seed", 9),
+        ("provenance.n_scored_steps", 0),
+        ("provenance.split.n_travellers", 7),
+        ("provenance.split.n_holdout_travellers", 3),
+        ("provenance.split.holdout_traveller_ids", [1, 1]),
+        ("provenance.split.holdout_traveller_ids", [1, 2]),
+        ("provenance.split.holdout_traveller_ids", [0, True]),
+        ("provenance.split.holdout_fraction", 0.5),
+        ("provenance.split.seed", 9),
+        ("provenance.split.n_train_steps", 0),
+        ("provenance.split.n_train_steps", 3),
+        ("provenance.split.n_holdout_steps", 2),
+        ("provenance.split.lane_metadata.n_travellers", 7),
+        ("provenance.split.lane_metadata.split_seed", 9),
+        ("provenance.split", None),
+    ],
+)
+def test_diagnostic_rejects_contradictory_locked_split(locked_diagnostic, path, value):
+    from copy import deepcopy
+
+    from active_fractal_rabbit.comparison_checks import validate_lanes
+
+    validate_lanes(locked_diagnostic, diagnostic=True)
+    data = deepcopy(locked_diagnostic)
+    row = data["diagnostic_lanes"]["high_motion_draw_2026"]
+    keys = path.split(".")
+    for key in keys[:-1]:
+        row = row[key]
+    assert row[keys[-1]] != value
+    if value is None:
+        del row[keys[-1]]
+    else:
+        row[keys[-1]] = value
+    with pytest.raises((ValueError, KeyError)):
+        validate_lanes(data, diagnostic=True)
+
+
+def test_historical_lane_allows_omitted_sample_but_checks_disclosed_size():
+    from active_fractal_rabbit.comparison_checks import validate_lanes
+
+    row = {"one_sided_p": 0.5}
+    data = {"lanes": {"old": row}}
+    validate_lanes(data)
+    row["n_holdout_travellers"] = 2
+    validate_lanes(data)
+    row["n_travellers"] = 2
+    with pytest.raises(ValueError, match="training partition"):
+        validate_lanes(data)
+    row["n_travellers"] = 3
+    validate_lanes(data)
+    row["n_holdout_travellers"] = 1
+    with pytest.raises(ValueError, match="holdout count"):
+        validate_lanes(data)
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        "training",
+        "held_and_scored",
+        "missing_map",
+        "missing_id",
+        "replaced_id",
+        "wrong_holdout",
+        "boolean",
+        "retained",
+        "priming_only",
+        "minimum",
+        "maximum",
+        "wrong_lane",
+        "source_rows",
+        "score",
+        "extra_candidate",
+        "missing_candidate",
+        "wrong_candidate",
+        "wrong_lane_on_board",
+        "false_split",
+        "row_count",
+        "wrong_header",
+    ],
+)
+@pytest.mark.parametrize("exact", [True, False])
+def test_diagnostic_reconciles_counted_reports_and_candidates(
+    locked_diagnostic, damage, exact
+):
+    from copy import deepcopy
+
+    from active_fractal_rabbit.comparison_checks import validate_lanes
+
+    grid = deepcopy(locked_diagnostic)
+    if not exact:
+        del grid["comparison_precision"]
+    validate_lanes(grid, diagnostic=True)
+    lane = grid["diagnostic_lanes"]["high_motion_draw_2026"]
+    provenance = lane["provenance"]
+    split = provenance["split"]
+    metadata = split["lane_metadata"]
+    reports = metadata["retained_reports_per_traveller"]
+    first, second = map(str, split["holdout_traveller_ids"])
+    board = grid["leaderboard_rows"]
+    if damage == "training":
+        split["n_train_steps"] += 1
+    elif damage == "held_and_scored":
+        split["n_holdout_steps"] += 1
+        provenance["n_scored_steps"] += 1
+    elif damage == "missing_map":
+        del metadata["retained_reports_per_traveller"]
+    elif damage == "missing_id":
+        del reports[first]
+    elif damage == "replaced_id":
+        reports["99"] = reports.pop(first)
+    elif damage == "wrong_holdout":
+        # Preserve all step counts on this evenly thinned sample.
+        assert len(set(reports.values())) == 1
+        assert split["holdout_traveller_ids"] != [0, 1]
+        split["holdout_traveller_ids"] = [0, 1]
+    elif damage == "boolean":
+        reports[first] = True
+    elif damage == "retained":
+        reports[first] += 1
+    elif damage == "priming_only":
+        # Keep both sums intact, but only one traveller contributes any scores.
+        reports[second] += reports[first] - 1
+        reports[first] = 1
+        assert reports[second] <= metadata["n_reports_before_thinning_per_traveller"]
+        assert reports[first] + reports[second] == split["n_holdout_steps"]
+    elif damage == "minimum":
+        metadata["min_keep_per_traveller"] = max(reports.values()) + 1
+    elif damage == "maximum":
+        metadata["n_reports_before_thinning_per_traveller"] = min(reports.values()) - 1
+    elif damage == "wrong_lane":
+        metadata["lane_id"] = "high_motion_draw_2027"
+    elif damage == "source_rows":
+        lane["bounded_m10_analyses"]["source_rows"] += 1
+    elif damage == "score":
+        board[-1]["n_scored_steps"] += 1
+    elif damage == "extra_candidate":
+        board.append(board[0])
+        grid["row_count"] += 1
+    elif damage == "missing_candidate":
+        board.pop()
+        grid["row_count"] -= 1
+        grid["candidate_count"] -= 1
+    elif damage == "wrong_candidate":
+        board[0]["candidate"] = board[1]["candidate"]
+    elif damage == "wrong_lane_on_board":
+        board[0]["lane"] = "high_motion_draw_2027"
+    elif damage == "false_split":
+        board[0]["locked_split_scored"] = False
+    elif damage == "row_count":
+        grid["row_count"] += 1
+    elif damage == "wrong_header":
+        grid["leaderboard_columns"].remove("n_scored_steps")
+    with pytest.raises((KeyError, ValueError)):
+        validate_lanes(grid, diagnostic=True)
+
+
+def test_diagnostic_csv_must_project_the_scored_population(tmp_path, locked_diagnostic):
+    import csv
+    from copy import deepcopy
+
+    grid = deepcopy(locked_diagnostic)
+    runs = tmp_path / "runs"
+    _comparison_inputs(runs)
+    parent = runs / "sota_program_gate.json"
+    source = json.loads(parent.read_text())
+    source["run_parameters"]["diagnostic_lanes"] = list(grid["diagnostic_lanes"])
+    _dump(parent, source)
+
+    def bind(rows):
+        target = runs / "sota_program_robustness_grid.csv"
+        with target.open("w", newline="") as stream:
+            writer = csv.writer(stream, lineterminator="\n")
+            columns = grid["leaderboard_columns"]
+            writer.writerow(columns)
+            for row in rows:
+                writer.writerow(
+                    f"{v:.6f}"
+                    if type(v) is float
+                    else str(v).lower()
+                    if type(v) is bool
+                    else v
+                    for v in (row[c] for c in columns)
+                )
+        grid["leaderboard_csv_sha256"] = hashlib.sha256(target.read_bytes()).hexdigest()
+        _dump(runs / "sota_program_robustness_grid.json", grid)
+        _bind_grid(runs)
+
+    bind(grid["leaderboard_rows"])
+    original = enumerate_comparison_family(runs)
+    rows = deepcopy(grid["leaderboard_rows"])
+    rows[0]["n_scored_steps"] += 1
+    bind(rows)
+    with pytest.raises(MultiplicityLedgerError, match="CSV"):
+        enumerate_comparison_family(runs)
+    bind(grid["leaderboard_rows"])
+    assert enumerate_comparison_family(runs) == original

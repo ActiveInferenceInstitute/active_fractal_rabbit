@@ -41,11 +41,9 @@ PARTIAL_OBSERVABILITY_SCHEMA = "active-fractal-rabbit-partial-observability-v1"
 DEFAULT_EPS_LEVELS = (0.0, 0.1, 0.2, 0.3, 0.4)
 DEFAULT_NOISE_SEEDS = (0, 1, 2, 3, 4)
 DEFAULT_SPLIT_SEEDS = (20260616, 20260617, 20260618)
-# Ten independent generator draws: unanimous sign-stability across all ten gives a sign-test
-# bound of 0.5**10 ~= 0.001, which clears the family-wide Bonferroni per-comparison threshold of
-# the multiplicity ledger (alpha / family-size) with margin, so the one fair-by-construction
-# positive survives even the most conservative correction in the paper. Verified sign-stable at
-# 8, 10, and 12 draws before adopting 10.
+# The generator count was selected after inspecting these three draw counts.
+# The sign bound is a conditional, exploratory sensitivity calculation.
+INSPECTED_DRAW_COUNTS = (8, 10, 12)
 DEFAULT_CROSS_DRAW_SEEDS = (2026, 2027, 2028, 2029, 2030, 2031, 2032, 2033, 2034, 2035)
 DEFAULT_CROSS_DRAW_TRAVELLERS = 16
 
@@ -270,8 +268,18 @@ def cross_realization_noisy_emission_advantage(
     comparison.
     """
 
-    if not generator_seeds:
-        raise ValueError("at least one generator seed is required")
+    if (
+        not generator_seeds
+        or not all(type(seed) is int and seed >= 0 for seed in generator_seeds)
+        or len(set(generator_seeds)) != len(generator_seeds)
+    ):
+        raise ValueError("generator seeds must be distinct nonnegative integers")
+    if (
+        not eps_levels
+        or not all(type(e) in (int, float) and 0 <= e <= 1 for e in eps_levels)
+        or len(set(eps_levels)) != len(eps_levels)
+    ):
+        raise ValueError("noise levels must be distinct probabilities")
 
     from .power_analysis import generate_synthetic_sequence
 
@@ -314,7 +322,7 @@ def cross_realization_noisy_emission_advantage(
             [
                 row["aif_advantage_over_hard_nats"]
                 for row in draw_rows
-                if abs(float(row["eps"]) - float(eps)) < 1e-12
+                if row["eps"] == eps
             ],
             dtype=float,
         )
@@ -339,6 +347,8 @@ def cross_realization_noisy_emission_advantage(
     monotone = all(b >= a - 1e-9 for a, b in itertools.pairwise(means))
     return {
         "cross_realization_n_draws": len(generator_seeds),
+        "cross_realization_generator_seeds": list(generator_seeds),
+        "cross_realization_eps_levels": list(eps_levels),
         "cross_realization_n_travellers": int(n_travellers),
         "cross_realization_rows": summary_rows,
         "cross_realization_draw_rows": draw_rows,
@@ -353,8 +363,9 @@ def cross_realization_noisy_emission_advantage(
         ),
         "cross_realization_advantage_monotone_mean": bool(monotone),
         "cross_realization_boundary": (
-            "independent synthetic generator draws under the same known symmetric emission; "
-            "between-draw spread is not empirical transfer and does not relax the oracle boundary"
+            "Distinct generator seeds under the same known symmetric emission. "
+            "The sign bound assumes independent draws and conditions on the chosen count. "
+            "The generator-count sensitivity is exploratory."
         ),
     }
 
@@ -387,6 +398,8 @@ def run_and_write_partial_observability(config_path, observations_path, out_path
     payload = {
         **noisy_emission_advantage(sequence),
         **cross_realization_noisy_emission_advantage(config.inference),
+        "inspected_draw_counts": ", ".join(map(str, INSPECTED_DRAW_COUNTS[:-1]))
+        + f" and {INSPECTED_DRAW_COUNTS[-1]}",
         "primary_source": "configured_fixture",
         "source": f"fixture:{fixture_path.name}",
         "seed": config.seed,

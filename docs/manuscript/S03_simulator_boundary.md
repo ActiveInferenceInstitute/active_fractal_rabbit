@@ -4,7 +4,9 @@ This supplement documents the exogenous FractalRabbit generator contract and the
 
 ## The Pinned Upstream Contract Defines the Fixture Lane {#sec:simulator-pinned-contract}
 
-FractalRabbit is treated as an upstream stochastic data generator, not as project-local source. The pinned external lane writes the published parameter rows with labels matching `parameters.csv`, invokes the built jar as `java -cp fractalrabbit-1.0-jar-with-dependencies.jar fractalRabbitGenerator.MainClassFR parameters.csv <output_prefix>` (the simulator appends `XY.csv` and `PLACES.csv` to the prefix rather than taking an output filename), and parses only the documented output record shape [@nsa2026fractalrabbit; @nsa2026parameters; @nsa2026mainclass]. Because the upstream repository currently has no release archive, the manuscript cites commit-specific URLs and stores the exact commit in the generated provenance manifest, following software-citation principles of specificity and persistence [@smith2016software_citation]. The fixture lane uses a checked CSV with the same columns, allowing Python tests and manuscript generation to run when Java and Maven are unavailable. The boundary layer resolves a JDK 21 runtime explicitly (environment override, PATH, Homebrew keg locations, then `java_home`) and exports `JAVA_HOME` to the Maven and Java subprocesses, because Homebrew installs `openjdk@21` keg-only. On the current host the external lane status is: {{EXTERNAL_RUN_STATUS}} — an artifact-presence status derived from the retained pinned-build metrics file, not a statement that the lane completed within the current full-study invocation (the current-run gate artifacts report their own external-lane status independently).
+The external lane builds the pinned upstream FractalRabbit simulator in a private checkout. It writes the parameter rows using the labels in `parameters.csv` and passes the parameter file and an output prefix to `fractalRabbitGenerator.MainClassFR`. The simulator appends `XY.csv` and `PLACES.csv` to that prefix [@nsa2026fractalrabbit; @nsa2026parameters; @nsa2026mainclass]. The wrapper resolves JDK 21 and sets `JAVA_HOME` for Maven and Java. The fixture study reads a checked synthetic CSV with the same waypoint columns and can run without either tool.
+
+The external lane reports “{{EXTERNAL_RUN_STATUS}}” when manuscript variables are generated. This describes the availability of retained metrics. Establishing that the pinned simulator produced those metrics during a particular study requires the run's provenance manifest and the matching stage report. The manifest records the observed source revision, the executable digest and the hashes of the observations and metrics. These records connect the numerical results to a specific implementation [@smith2016software_citation]. The current study's comparison gates record their own external input status.
 
 ## Fractal Dimension Is a Generator Knob, Not a Real-Trajectory Estimate {#sec:fractal-dimension-control}
 
@@ -38,14 +40,7 @@ boundary is exact rather than implied:
 | `Retropreferential` | retro-preferential trajectory process over places | traveller count $N_{\mathrm{trav}}$, co-traveller count $c$ | distance exponent $-2.0$, exploration mean $\phi = 10$, trajectory-length mean $100$ |
 | `SporadicReporter` | sporadic report-time process along trajectories | duration $T_{\mathrm{days}}$, mean report count $N_{\mathrm{rep}}$ | speed bound $50$ units/day, $200$ km/unit, Pareto cutoff $0.001$, tail $-1.5$ |
 
-Every CSV-exposed parameter is configurable through `fractalrabbit.params`; the
-upstream-fixed internals cannot be changed without forking the pinned commit, and
-this project deliberately does not fork it. The simulator emits two row-aligned
-output streams per run: the waypoint stream `*XY.csv` consumed as observations,
-and the ground-truth stream `*PLACES.csv` (`Traveler ID,Days,Place ID`) naming
-the true `AgoraphobicPoints` place behind every report. The pipeline ingests
-both: places feed the revisit-structure statistics and the ground-truth state
-recovery evaluation in [@sec:results].
+The `fractalrabbit.params` configuration exposes all CSV parameters. The upstream constants remain fixed at the pinned revision. The pipeline requires a fresh `*XY.csv` waypoint file for an external run. When the simulator supplies a `*PLACES.csv` companion (`Traveler ID,Days,Place ID`), the pipeline checks row counts, traveller identifiers and report times before computing revisit statistics. If the companion is absent, the manifest records its absence. Spatial-cell recovery in [@sec:results] uses the reported coordinates and remains computable without place identifiers.
 
 ## The Parser Consumes a Narrow Waypoint Record Contract {#sec:simulator-waypoint-contract}
 
@@ -55,7 +50,7 @@ $$
 w_i = (\mathrm{id}_i, t_i, x_i, y_i),
 $$ {#eq:waypoint-record}
 
-with $t_i$ measured in days and positions measured in kilometers. The parser sorts by traveller and time and writes `output/runs/*/observations.csv` as the raw sorted post-parser artifact; the downstream observation-discretization step ([@sec:observation-model]) subsequently validates nonnegative time before any categorical features are derived.
+with $t_i$ measured in days and positions measured in kilometers. The pipeline preserves the source CSV bytes in `output/runs/*/observations.csv`. The parser checks that time and coordinates are finite and sorts the records by traveller and time in memory. The observation model ([@sec:observation-model]) checks for negative time before deriving the categorical features.
 
 ## The Observation Model Converts Waypoints into Finite Evidence {#sec:observation-model}
 

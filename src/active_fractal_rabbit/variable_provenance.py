@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -38,7 +39,309 @@ class TokenProvenanceSpec:
     optional: bool = False
 
 
+# Direct bindings are shared between the manuscript producer and verifier.
+# A missing preview input stays explicit. The release verifier requires the
+# artifact to exist and re-derives each token from its declared path.
+STUDY_RESULT_SPECS = (
+    TokenProvenanceSpec(
+        "FAIR_NOISE_ADV_HIGH",
+        "output/runs/fair_inference.json",
+        ("noise_sweep", "points", -1, "aif_advantage_over_soft"),
+    ),
+    TokenProvenanceSpec(
+        "PARTIAL_OBS_INSPECTED_DRAW_COUNTS",
+        "output/runs/partial_observability_analysis.json",
+        ("inspected_draw_counts",),
+        formatter="str",
+    ),
+    TokenProvenanceSpec(
+        "GAP_FILL_SOURCE",
+        "output/runs/anticipatory_analysis.json",
+        ("source_label",),
+        formatter="str",
+    ),
+    *(
+        TokenProvenanceSpec(
+            f"{prefix}_{name}",
+            "output/runs/anticipatory_analysis.json",
+            (regime, key),
+            formatter=formatter,
+        )
+        for prefix, regime in (
+            ("GAP_FILL", "gap_filling"),
+            ("BLIND_LIMIT", "location_blind_limit"),
+        )
+        for name, key, formatter in (
+            ("N_STEPS", "n_scored_steps", "fmt"),
+            ("PERSISTENCE_BRIER", "persistence_brier", "fmt6"),
+            ("FLAT_BRIER", "flat_brier", "fmt6"),
+            ("SCRP_BRIER", "scrp_brier", "fmt6"),
+            ("FLAT_SKILL", "flat_skill_vs_persistence", "fmt6"),
+            ("SCRP_SKILL", "scrp_skill_vs_persistence", "fmt6"),
+            ("SPEED_EDGE", "speed_clamp_edge", "fmt6"),
+            ("SPEED_DIRECTION", "speed_clamp_edge", "skill_direction"),
+        )
+    ),
+    *(
+        TokenProvenanceSpec(
+            f"MISSION_{name}",
+            "output/runs/mission_collection_analysis.json",
+            keys,
+            formatter=formatter,
+        )
+        for name, keys, formatter in (
+            ("TARGET_HITS", ("n_mission_hits",), "fmt"),
+            ("SCORED", ("n_scored_steps",), "fmt"),
+            ("MARGIN", ("pragmatic_margin",), "fmt"),
+            ("EFE_RESOLVED", ("resolved", "efe"), "fmt6"),
+            ("PRAGMATIC_RESOLVED", ("resolved", "pragmatic"), "fmt6"),
+            ("RANDOM_RESOLVED", ("resolved", "random"), "fmt6"),
+            ("CAVEAT", ("caveat",), "str"),
+        )
+    ),
+    TokenProvenanceSpec(
+        "MODEL_COMPARISON_AIF_METHOD",
+        "output/runs/model_comparison_leaderboard.json",
+        ("aif_method",),
+        formatter="str",
+    ),
+    TokenProvenanceSpec(
+        "MODEL_COMPARISON_AIF_CI_LOW",
+        "output/runs/model_comparison_leaderboard.json",
+        ("aif_vs_strongest_non_aif_paired_ci_low",),
+        formatter="nullable_fmt",
+    ),
+    TokenProvenanceSpec(
+        "MODEL_COMPARISON_AIF_CI_HIGH",
+        "output/runs/model_comparison_leaderboard.json",
+        ("aif_vs_strongest_non_aif_paired_ci_high",),
+        formatter="nullable_fmt",
+    ),
+    TokenProvenanceSpec(
+        "STRUCTURE_CROSS_BEATS_DYNAMICS_COUNT",
+        "output/runs/structure_recovery_analysis.json",
+        ("cross_generator", "beats_dynamics_only_count"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "STRUCTURE_FIXTURE_DEEP_LATENT_TV",
+        "output/runs/structure_recovery_analysis.json",
+        ("lanes", ("label", "fixture"), "tv_deep_latent"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "STRUCTURE_FIXTURE_DYNAMICS_ONLY_TV",
+        "output/runs/structure_recovery_analysis.json",
+        ("lanes", ("label", "fixture"), "tv_dynamics_only"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "STRUCTURE_SELECTED_LANE",
+        "output/runs/structure_recovery_analysis.json",
+        ("selected_lane",),
+        formatter="str",
+    ),
+    TokenProvenanceSpec(
+        "POISONING_LANE_SUMMARY",
+        "output/runs/forward_gates_summary.json",
+        ("integrity_summary",),
+        formatter="str",
+    ),
+    TokenProvenanceSpec(
+        "ANOMALY_SOURCE",
+        "output/runs/anomaly_analysis.json",
+        ("source_label",),
+        formatter="str",
+    ),
+    TokenProvenanceSpec(
+        "ANOMALY_CELL_COUNT", "output/runs/anomaly_analysis.json", ("n_cells",)
+    ),
+    TokenProvenanceSpec(
+        "ANOMALY_UNVISITED_CELLS",
+        "output/runs/anomaly_analysis.json",
+        ("n_unvisited_cells",),
+    ),
+    TokenProvenanceSpec(
+        "ANOMALY_LABELLED", "output/runs/anomaly_analysis.json", ("n_anomalies",)
+    ),
+    TokenProvenanceSpec(
+        "ANOMALY_RARE_UNVISITED",
+        "output/runs/anomaly_analysis.json",
+        ("replacement_support", "rare", "n_unvisited"),
+    ),
+    TokenProvenanceSpec(
+        "ANOMALY_RANDOM_UNVISITED",
+        "output/runs/anomaly_analysis.json",
+        ("replacement_support", "random", "n_unvisited"),
+    ),
+    TokenProvenanceSpec(
+        "ANOMALY_VFE_AUC_RARE", "output/runs/anomaly_analysis.json", ("vfe_auc_rare",)
+    ),
+    TokenProvenanceSpec(
+        "ANOMALY_VFE_AUC_RANDOM",
+        "output/runs/anomaly_analysis.json",
+        ("vfe_auc_random",),
+    ),
+    TokenProvenanceSpec(
+        "ANOMALY_NOVELTY_AUC", "output/runs/anomaly_analysis.json", ("novelty_auc",)
+    ),
+    TokenProvenanceSpec(
+        "HARDENED_ANOMALY_SOURCE",
+        "output/runs/hardened_anomaly_analysis.json",
+        ("source_label",),
+        formatter="str",
+    ),
+    TokenProvenanceSpec(
+        "HARDENED_ANOMALY_TIMING_VFE_AUC",
+        "output/runs/hardened_anomaly_analysis.json",
+        ("timing_manipulation", "vfe_auc"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "HARDENED_ANOMALY_TIMING_MARKOV_AUC",
+        "output/runs/hardened_anomaly_analysis.json",
+        ("timing_manipulation", "markov_auc"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "FACTORIAL_PYMDP_MATCHED_PRIOR_DELTA",
+        "output/runs/factorial_pymdp_analysis_fixture.json",
+        ("metrics", "factorial_pymdp_matched_prior_max_abs_delta"),
+        formatter="sci",
+    ),
+    TokenProvenanceSpec(
+        "FACTORIAL_PYMDP_MEAN_FIELD_EXACT_GAP",
+        "output/runs/factorial_pymdp_analysis_fixture.json",
+        ("metrics", "factorial_pymdp_mean_field_exact_gap"),
+        formatter="nullable_fmt",
+    ),
+    TokenProvenanceSpec(
+        "FACTORIAL_PYMDP_POLICY_STEPS",
+        "output/runs/factorial_pymdp_analysis_fixture.json",
+        ("metrics", "factorial_pymdp_policy_evaluation_steps"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "FACTORIAL_PYMDP_VALIDATED_ROWS",
+        "output/runs/factorial_pymdp_analysis_fixture.json",
+        ("metrics", "factorial_pymdp_vfe_evaluation_steps"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "FACTORIAL_PYMDP_TOTAL_ROWS",
+        "output/runs/factorial_pymdp_analysis_fixture.json",
+        ("metrics", "factorial_pymdp_inference_rows"),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "PRIVACY_UTILITY_REPEATS_MONOTONE",
+        "output/runs/privacy_utility_frontier_repeats.json",
+        ("n_graceful_degradation",),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "PRIVACY_UTILITY_REPEATS_MINIMUM",
+        "output/runs/privacy_utility_frontier_repeats.json",
+        ("n_min_collection_found",),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "MULTIPLICITY_SYMMETRIC_NOISE_P",
+        "output/runs/multiplicity_ledger.json",
+        (
+            "comparisons",
+            ("comparison_id", "aif_regime::symmetric_noise_045"),
+            "uncorrected_p",
+        ),
+        formatter="fmt6",
+    ),
+    TokenProvenanceSpec(
+        "MULTIPLICITY_SYMMETRIC_NOISE_CI_LOW",
+        "output/runs/multiplicity_ledger.json",
+        (
+            "comparisons",
+            ("comparison_id", "aif_regime::symmetric_noise_045"),
+            "clustered_ci_low",
+        ),
+        formatter="fmt6",
+    ),
+    TokenProvenanceSpec(
+        "MULTIPLICITY_SYMMETRIC_NOISE_BH_P",
+        "output/runs/multiplicity_ledger.json",
+        (
+            "comparisons",
+            ("comparison_id", "aif_regime::symmetric_noise_045"),
+            "bh_adjusted_p",
+        ),
+        formatter="fmt6",
+    ),
+    TokenProvenanceSpec(
+        "MULTIPLICITY_RAW_BELOW_ALPHA",
+        "output/runs/multiplicity_ledger.json",
+        ("n_raw_below_alpha",),
+    ),
+    TokenProvenanceSpec(
+        "MULTIPLICITY_HOLM_THRESHOLD",
+        "output/runs/multiplicity_ledger.json",
+        ("holm", "n_meeting_threshold"),
+    ),
+    TokenProvenanceSpec(
+        "MULTIPLICITY_BH_THRESHOLD",
+        "output/runs/multiplicity_ledger.json",
+        ("benjamini_hochberg", "n_meeting_threshold"),
+    ),
+    TokenProvenanceSpec(
+        "MULTIPLICITY_PRIMARY_COUNT",
+        "output/runs/multiplicity_ledger.json",
+        ("n_primary",),
+    ),
+    TokenProvenanceSpec(
+        "MULTIPLICITY_DIAGNOSTIC_COUNT",
+        "output/runs/multiplicity_ledger.json",
+        ("n_diagnostic",),
+    ),
+    TokenProvenanceSpec(
+        "MULTIPLICITY_PRIMARY_CLEARS",
+        "output/runs/multiplicity_ledger.json",
+        ("primary_individual",),
+        formatter="fmt",
+    ),
+    TokenProvenanceSpec(
+        "MULTIPLICITY_DIAGNOSTIC_HOLM",
+        "output/runs/multiplicity_ledger.json",
+        ("diagnostic_holm",),
+        formatter="fmt",
+    ),
+)
+
+
+def study_result_tokens(sources: dict[str, dict]) -> dict[str, str]:
+    result = {}
+    for spec in STUDY_RESULT_SPECS:
+        data = sources[Path(spec.path).stem]
+        if not data or data.get("status") == "unavailable":
+            result[spec.token] = "unavailable"
+            continue
+        result[spec.token] = _format_value(
+            _extract(data, spec.value_path, spec.token), spec.formatter
+        )
+    return result
+
+
 DEFAULT_TOKEN_PROVENANCE: tuple[TokenProvenanceSpec, ...] = (
+    *STUDY_RESULT_SPECS,
+    TokenProvenanceSpec(
+        "UPSTREAM_SENSITIVITY_ATTEMPTS",
+        "output/runs/upstream_sensitivity.json",
+        ("attempted_commits",),
+        formatter="list_len",
+    ),
+    TokenProvenanceSpec(
+        "UPSTREAM_SENSITIVITY_EXECUTED",
+        "output/runs/upstream_sensitivity.json",
+        ("executed_commits",),
+        formatter="list_len",
+    ),
     TokenProvenanceSpec(
         "OBSERVATION_COUNT", "output/runs/default/metrics.json", ("n_observations",)
     ),
@@ -55,14 +358,6 @@ DEFAULT_TOKEN_PROVENANCE: tuple[TokenProvenanceSpec, ...] = (
         "ACTIVE_SENSING_BEATEN_FRACTION",
         "output/runs/active_sensing_analysis.json",
         ("lanes", 0, "budgets", 0, "fraction_random_beaten"),
-    ),
-    TokenProvenanceSpec(
-        "ANOMALY_VFE_AUC_RARE", "output/runs/anomaly_analysis.json", ("vfe_auc_rare",)
-    ),
-    TokenProvenanceSpec(
-        "ANOMALY_VFE_AUC_RANDOM",
-        "output/runs/anomaly_analysis.json",
-        ("vfe_auc_random",),
     ),
     TokenProvenanceSpec(
         "FRONTIER_NO_LOCATION_MASS",
@@ -778,11 +1073,6 @@ DEFAULT_TOKEN_PROVENANCE: tuple[TokenProvenanceSpec, ...] = (
         "FAIR_SOFT_MARG_GAIN",
         "output/runs/fair_inference.json",
         ("ladder", "decomposition_nats", "soft_marginalization_gain"),
-    ),
-    TokenProvenanceSpec(
-        "FAIR_NOISE_ADV_HIGH",
-        "output/runs/fair_inference.json",
-        ("noise_sweep", "advantage_range_nats", 1),
     ),
     TokenProvenanceSpec(
         "FAIR_SOTA_AIF_BEST_RATE",
@@ -1510,6 +1800,12 @@ def _format_value(value: Any, formatter: str) -> str:
         return str(value)
     if formatter == "sci":
         return "unavailable" if value is None else f"{float(value):.2e}"
+    if formatter == "skill_direction":
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            raise ProvenanceError("skill_direction requires a numeric contrast")
+        if not math.isfinite(value):
+            return "has no measurable effect estimate for"
+        return "raises" if value > 0 else "lowers" if value < 0 else "does not change"
     if formatter == "fmt6":
         return format_fmt6(value)
     if formatter == "nullable_fmt":

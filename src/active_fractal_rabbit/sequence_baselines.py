@@ -31,7 +31,11 @@ def run_sequence_baseline_analysis(
     reference_loss: float | None = None,
     pymdp_loss: float | None = None,
 ) -> dict[str, object]:
-    """Score prequential next-cell baselines on a discretized sequence."""
+    """Score the next spatial cell at each non-first report.
+
+    Optional comparison losses must be for this same cell target, information
+    set and row mask. A run's joint report loss cannot serve as either input.
+    """
 
     cells = np.asarray(sequence.spatial_states, dtype=int)
     first = np.asarray(sequence.is_first_observation, dtype=bool)
@@ -113,10 +117,16 @@ def run_sequence_baseline_analysis(
         ),
     ]
     base_rate_loss = raw_rows[0][2]
+    context = {
+        "phase_markov": ["time_of_day"],
+        "phase_return_markov": ["time_of_day"],
+        "metadata_markov": ["time_of_day", "speed", "report_burst"],
+    }
     rows = [
         {
             "model": model,
             "current_role": role,
+            "current_report_context": context.get(model, []),
             "mean_predictive_loss": loss,
             "skill_vs_base_rate": _skill(base_rate_loss, loss),
             "n_scored_steps": n_scored,
@@ -129,6 +139,8 @@ def run_sequence_baseline_analysis(
     pymdp_delta = _delta(best_loss, pymdp_loss)
     if pymdp_loss is None:
         gate = "pymdp_unavailable_for_sequence_gate"
+    elif best_loss == pymdp_loss:
+        gate = "sequence_baseline_ties_pymdp_on_this_run"
     elif best_loss < pymdp_loss:
         gate = "stronger_sequence_baseline_beats_pymdp_on_this_run"
     else:
@@ -137,6 +149,8 @@ def run_sequence_baseline_analysis(
     return {
         "schema": SEQUENCE_BASELINE_SCHEMA,
         "status": "completed",
+        "prediction_target": "spatial cell",
+        "scoring_scope": "non-first reports within each traveller",
         "n_observations": len(cells),
         "n_scored_steps": n_scored,
         "n_states": n_states,
@@ -149,8 +163,10 @@ def run_sequence_baseline_analysis(
         "best_minus_pymdp_predictive_loss": pymdp_delta,
         "pymdp_performance_gate": gate,
         "caveat": (
-            "Prequential sequence baselines are stronger synthetic nulls for performance claims. "
-            "They are not full state-of-the-art movement models and do not use empirical mobility traces."
+            "The minimum describes this synthetic ladder. Phase and metadata predictors "
+            "condition on fields of the current report, including displacement-derived "
+            "speed for metadata. Comparisons require the same target, information set "
+            "and reports. Joint report scores are ineligible."
         ),
     }
 
@@ -164,12 +180,11 @@ def run_and_write_sequence_baselines(
     sequence = load_observation_sequence(
         config, requested_role="sequence-baseline observations"
     )
-    metrics = _read_json(config.output_dir / "metrics.json", {})
+    # The run metrics score a joint report including each traveller's first
+    # observation. Even marginal cell losses there use a different row mask.
     payload = run_sequence_baseline_analysis(
         sequence,
         smoothing=config.inference.smoothing,
-        reference_loss=_optional_float(metrics.get("mean_predictive_loss")),
-        pymdp_loss=_optional_float(metrics.get("pymdp_mean_predictive_loss")),
     )
     output = Path(out_path)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -286,15 +301,3 @@ def _skill(null_loss: float, model_loss: float) -> float:
 
 def _delta(best_loss: float, other_loss: float | None) -> float | None:
     return None if other_loss is None else float(best_loss - other_loss)
-
-
-def _optional_float(value: object) -> float | None:
-    if isinstance(value, int | float):
-        return float(value)
-    return None
-
-
-def _read_json(path: Path, default):
-    if not path.exists():
-        return default
-    return json.loads(path.read_text(encoding="utf-8"))

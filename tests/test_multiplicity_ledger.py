@@ -13,6 +13,7 @@ import math
 from pathlib import Path
 
 import pytest
+from study_fixtures import sign_grid
 
 from active_fractal_rabbit.multiplicity_ledger import (
     REGIME_P_FIELD,
@@ -177,9 +178,7 @@ def _write_artifacts(
     (runs / "partial_observability_analysis.json").write_text(
         json.dumps(
             {
-                "cross_realization_n_draws": n_draws,
-                "cross_realization_sign_stable_under_noise": sign_stable,
-                "cross_realization_min_fraction_positive_under_noise": 1.0,
+                **sign_grid(n_draws, sign_stable),
                 "max_noise_advantage_nats": 0.7745,
             }
         ),
@@ -562,3 +561,33 @@ def test_run_and_write_emits_artifact(tmp_path):
     assert payload["schema"] == "active-fractal-rabbit-multiplicity-ledger-v1"
     assert payload["family_size"] == 3
     assert "verdict" in payload and payload["verdict"]
+
+
+def test_group_counts_keep_diagnostics_separate_after_one_joint_correction():
+    from active_fractal_rabbit.multiplicity_ledger import comparison_group_counts
+
+    rows = [
+        dict(family="sota_lane", individually_clears=False, uncorrected_p=0.033),
+        dict(
+            family="sota_diagnostic",
+            individually_clears=True,
+            holm_survives=True,
+            bh_survives=True,
+        ),
+        dict(
+            family="sota_diagnostic",
+            individually_clears=True,
+            holm_survives=False,
+            bh_survives=True,
+        ),
+        dict(family="aif_regime", individually_clears=False),
+    ]
+    counts = comparison_group_counts(rows)
+    assert (
+        counts["sota_lane"]
+        == counts["aif_regime"]
+        == dict(comparisons=1, individual=0, holm=0, bh=0)
+    )
+    assert counts["sota_diagnostic"] == dict(comparisons=2, individual=2, holm=1, bh=2)
+    assert sum(c["comparisons"] for c in counts.values()) == len(rows)
+    assert comparison_group_counts([]) == {}

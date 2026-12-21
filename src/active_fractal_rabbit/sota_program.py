@@ -44,7 +44,9 @@ this spine is a fair-frontier characterization, never a real-mobility or deploym
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+from collections.abc import Iterator
+from dataclasses import dataclass, replace
 from typing import Protocol, runtime_checkable
 
 import numpy as np
@@ -82,7 +84,7 @@ def emission_matrix(n_states: int, eps: float) -> np.ndarray:
         raise ValueError("emission flip probability eps must be in [0, 1]")
     off = eps / (n_states - 1) if n_states > 1 else 0.0
     emission = np.full((n_states, n_states), off, dtype=float)
-    np.fill_diagonal(emission, 1.0 - eps)
+    np.fill_diagonal(emission, 1.0 if n_states == 1 else 1.0 - eps)
     return emission
 
 
@@ -167,6 +169,8 @@ def build_partial_observability_dataset_from_sequence(
     scoring contract byte-for-byte.
     """
 
+    if not np.isfinite(smoothing) or smoothing <= 0:
+        raise ValueError("smoothing must be finite and positive")
     latent = np.asarray(sequence.spatial_states, dtype=int)
     is_first = np.asarray(sequence.is_first_observation, dtype=bool)
     travellers = np.asarray([r.traveller_id for r in sequence.observations], dtype=int)
@@ -356,6 +360,8 @@ class ScoredCandidate:
     step_travellers: (
         np.ndarray
     )  # the traveller id for each scored step (clustered unit)
+    task_sha256: str
+    step_indices: np.ndarray
     step_true_cells: np.ndarray
     step_predicted_cells: np.ndarray
     step_true_probabilities: np.ndarray
@@ -369,6 +375,134 @@ class ScoredCandidate:
     runtime_seconds: float | None = None
 
 
+def _holdout_mask(data: PartialObservabilityDataset) -> np.ndarray:
+    held = data.is_holdout
+    if held.dtype != np.bool_ or held.shape != data.travellers.shape:
+        raise ValueError("expected a boolean holdout flag for every row")
+    if np.intersect1d(data.travellers[held], data.travellers[~held]).size:
+        raise ValueError("train and holdout must contain disjoint travellers")
+    return held
+
+
+def _task_digest(data: PartialObservabilityDataset) -> str:
+    """Bind paired comparisons to the same observations, targets, split and channel.
+
+    Only held-out rows enter the scored stream. This avoids opening a second
+    path to outer test data while scoring an inner validation fold.
+    """
+    digest = hashlib.sha256()
+    held = data.is_holdout
+    for array, dtype in (
+        (held, "?"),
+        (data.travellers[held], "<i8"),
+        (data.is_first[held], "?"),
+        (data.observed[held], "<i8"),
+        (data.latent[held], "<i8"),
+        (data.transition, "<f8"),
+        (data.emission, "<f8"),
+    ):
+        digest.update(str(array.shape).encode("ascii"))
+        digest.update(np.asarray(array, dtype=dtype).tobytes())
+    return digest.hexdigest()
+
+
+def inner_validation_dataset(
+    dataset: PartialObservabilityDataset,
+) -> PartialObservabilityDataset:
+    """A view of ``dataset`` whose holdout is an INNER split of the TRAIN travellers only.
+
+    The evaluation holdout travellers are dropped from scoring entirely (their ``is_holdout``
+    becomes ``False`` is not enough — they must not be scored, so we mark only an inner slice
+    of the train travellers as the validation holdout and force the original holdout to never
+    score). Concretely: take the TRAIN travellers, deterministically reserve a fraction of
+    them as the inner validation set, and build a dataset whose ``is_holdout`` is True only on
+    that inner validation set. The transition is re-estimated from INNER-training
+    travellers only; otherwise inner-validation latent transitions would leak into the
+    model used to select hyperparameters.
+
+    This guarantees :func:`fit_aif_candidate` never reads the evaluation holdout: the fitter
+    scores candidates on inner-validation travellers that are a strict subset of TRAIN.
+    """
+
+    travellers = dataset.travellers
+    is_holdout = _holdout_mask(dataset)
+    train_travs = np.unique(travellers[~is_holdout])
+    if train_travs.size < 2:
+        raise ValueError(
+            "need at least 2 train travellers to fit on a train-internal split"
+        )
+    # Deterministic inner validation slice: reserve ~40% of train travellers (at least one),
+    # chosen by a fixed-seed permutation so the fit is reproducible and split-stable.
+    rng = np.random.default_rng(20260616)
+    order = rng.permutation(train_travs)
+    n_val = max(1, round(0.4 * order.size))
+    val_travs = {int(t) for t in order[:n_val]}
+    inner_holdout = np.array([int(t) in val_travs for t in travellers], dtype=bool)
+    inner_train = (~is_holdout) & (~inner_holdout)
+    counts = np.full(
+        (dataset.n_states, dataset.n_states),
+        dataset.transition_smoothing,
+        dtype=float,
+    )
+    last: int | None = None
+    for i in range(len(dataset.latent)):
+        tid = int(travellers[i])
+        if dataset.is_first[i] or tid != last:
+            last = tid
+            continue
+        if inner_train[i] and inner_train[i - 1]:
+            counts[int(dataset.latent[i]), int(dataset.latent[i - 1])] += 1.0
+    inner_transition = counts / counts.sum(axis=0, keepdims=True)
+
+    return replace(
+        dataset,
+        is_holdout=inner_holdout,
+        transition=inner_transition,
+        split={
+            **dataset.split,
+            "inner_validation_travellers": sorted(val_travs),
+            "inner_transition_source": "inner_train_travellers_only",
+        },
+    )
+
+
+def prediction_contexts(
+    dataset: PartialObservabilityDataset,
+) -> Iterator[PredictContext]:
+    """Yield a fresh prefix before reading the target observation.
+
+    Every eligible traveller is held out as a whole. Excluding all other
+    rows also keeps outer test observations out of nested model selection.
+    """
+    held = _holdout_mask(dataset)
+    beliefs: dict[int, np.ndarray] = {}
+    pasts: dict[int, list[int]] = {}
+    transition, emission = dataset.transition.view(), dataset.emission.view()
+    transition.flags.writeable = emission.flags.writeable = False
+    for row in np.flatnonzero(held):
+        i = int(row)
+        tid = int(dataset.travellers[i])
+        if dataset.is_first[i] or tid not in beliefs:
+            obs = int(dataset.observed[i])
+            beliefs[tid] = seed_belief_from_observation(emission, obs)
+            pasts[tid] = [obs]
+            continue
+        past = pasts[tid]
+        yield PredictContext(
+            dataset.n_states,
+            transition,
+            emission,
+            np.asarray(past, dtype=int),
+            past[-1],
+            beliefs[tid].copy(),
+            tid,
+            i,
+        )
+        obs = int(dataset.observed[i])
+        beliefs[tid] = advance_belief(emission, transition, beliefs[tid], obs)
+        past.append(obs)
+
+
 def score_candidate(
     dataset: PartialObservabilityDataset,
     candidate: Candidate,
@@ -380,24 +514,13 @@ def score_candidate(
     ``-log p(z_i)`` against the TRUE latent cell ``z_i``. The harness maintains a running
     belief per traveller (updated AFTER scoring using the candidate's emission and shared
     transition) but never reveals ``o_i`` or ``z_i`` before the prediction is taken. Both
-    holdout and train steps advance the belief; only holdout steps contribute to the loss,
-    matching the train-primed prequential continuation of the other modules.
+    the first observation and subsequent observations advance each holdout
+    traveller's belief. Training trajectories are disjoint and need no replay.
     """
-
-    latent = dataset.latent
-    observed = dataset.observed
-    is_first = dataset.is_first
-    travellers = dataset.travellers
-    is_holdout = dataset.is_holdout
     n = dataset.n_states
-    transition = dataset.transition
-    emission = dataset.emission
-
-    beliefs: dict[int, np.ndarray] = {}
-    pasts: dict[int, list[int]] = {}
-
     step_losses: list[float] = []
     step_travellers: list[int] = []
+    step_indices: list[int] = []
     step_true_cells: list[int] = []
     step_predicted_cells: list[int] = []
     step_true_probabilities: list[float] = []
@@ -406,54 +529,28 @@ def score_candidate(
     step_brier: list[float] = []
     per_traveller: dict[int, list[float]] = {}
 
-    for i in range(len(latent)):
-        tid = int(travellers[i])
-        obs_i = int(observed[i])
-        if is_first[i] or tid not in beliefs:
-            # Initialize the running belief from the first observation alone (the same
-            # one-step posterior the partial-observability filter starts from). The first
-            # observation seeds the belief; no scoring happens here.
-            beliefs[tid] = seed_belief_from_observation(emission, obs_i)
-            pasts[tid] = [obs_i]
-            continue
-
-        past = pasts[tid]
-        prev_obs = past[-1]
-        if bool(is_holdout[i]):
-            context = PredictContext(
-                n_states=n,
-                transition=transition,
-                emission=emission,
-                past_observations=np.asarray(past, dtype=int),
-                prev_observation=int(prev_obs),
-                belief=beliefs[tid].copy(),
-                traveller_id=tid,
-                step_index=i,
-            )
-            dist = _normalize_distribution(candidate.predict(context), n)
-            true_cell = int(latent[i])
-            true_prob = float(dist[true_cell])
-            pred_cell = int(np.argmax(dist))
-            confidence = float(dist[pred_cell])
-            correct = pred_cell == true_cell
-            onehot = np.zeros(n, dtype=float)
-            onehot[true_cell] = 1.0
-            loss = -float(np.log(max(true_prob, 1e-12)))
-            step_losses.append(loss)
-            step_travellers.append(tid)
-            step_true_cells.append(true_cell)
-            step_predicted_cells.append(pred_cell)
-            step_true_probabilities.append(true_prob)
-            step_confidences.append(confidence)
-            step_correct.append(correct)
-            step_brier.append(float(np.mean((dist - onehot) ** 2)))
-            per_traveller.setdefault(tid, []).append(loss)
-
-        # Advance the running belief AFTER scoring, using the candidate-agnostic recursive
-        # update (known emission + shared transition). This keeps the belief a consistent,
-        # leakage-free summary of the past for every candidate.
-        beliefs[tid] = advance_belief(emission, transition, beliefs[tid], obs_i)
-        past.append(obs_i)
+    for context in prediction_contexts(dataset):
+        i = context.step_index
+        tid = context.traveller_id
+        step_indices.append(i)
+        dist = _normalize_distribution(candidate.predict(context), n)
+        true_cell = int(dataset.latent[i])
+        true_prob = float(dist[true_cell])
+        pred_cell = int(np.argmax(dist))
+        confidence = float(dist[pred_cell])
+        correct = pred_cell == true_cell
+        onehot = np.zeros(n, dtype=float)
+        onehot[true_cell] = 1.0
+        loss = -float(np.log(max(true_prob, 1e-12)))
+        step_losses.append(loss)
+        step_travellers.append(tid)
+        step_true_cells.append(true_cell)
+        step_predicted_cells.append(pred_cell)
+        step_true_probabilities.append(true_prob)
+        step_confidences.append(confidence)
+        step_correct.append(correct)
+        step_brier.append(float(np.mean((dist - onehot) ** 2)))
+        per_traveller.setdefault(tid, []).append(loss)
 
     if not step_losses:
         raise ValueError("no scored holdout steps; cannot score candidate")
@@ -467,6 +564,8 @@ def score_candidate(
         },
         step_losses=np.asarray(step_losses, dtype=float),
         step_travellers=np.asarray(step_travellers, dtype=int),
+        task_sha256=_task_digest(dataset),
+        step_indices=np.asarray(step_indices, dtype=int),
         step_true_cells=np.asarray(step_true_cells, dtype=int),
         step_predicted_cells=np.asarray(step_predicted_cells, dtype=int),
         step_true_probabilities=np.asarray(step_true_probabilities, dtype=float),
@@ -525,11 +624,18 @@ def paired_loss_difference_ci(
         raise ValueError(
             "candidates were scored on different numbers of holdout steps; cannot pair"
         )
-    if not np.array_equal(scored_a.step_travellers, scored_b.step_travellers):
+    if not all(
+        np.array_equal(getattr(scored_a, key), getattr(scored_b, key))
+        for key in ("step_travellers", "step_indices", "step_true_cells")
+    ):
         raise ValueError(
             "candidates were scored on different holdout steps; cannot pair"
         )
 
+    if scored_a.task_sha256 != scored_b.task_sha256:
+        raise ValueError(
+            "candidates were scored on different data or channels; cannot pair"
+        )
     diffs = scored_a.step_losses - scored_b.step_losses  # positive => b better
     travs = scored_a.step_travellers
     stats = traveller_clustered_bootstrap_stats(diffs, travs, n_boot=n_boot, seed=seed)

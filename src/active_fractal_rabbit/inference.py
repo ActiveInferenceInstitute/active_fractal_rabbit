@@ -27,6 +27,7 @@ def run_latent_inference(
     policy_predictive_entropy = np.zeros_like(policy_posterior)
     policy_preference_divergence = np.zeros_like(policy_posterior)
 
+    preferences = _preference_terms(model)
     for idx, observation in enumerate(evidence):
         if idx == 0 or sequence.is_first_observation[idx]:
             prior = model.D
@@ -37,7 +38,7 @@ def run_latent_inference(
         losses[idx] = -np.log(predictive_probability)
         entropy[idx] = _entropy(posterior)
         predictive_entropy, preference_divergence, proxy_score = (
-            _policy_proxy_components(model, posterior)
+            _policy_proxy_components(model, posterior, preferences)
         )
         policy_predictive_entropy[idx] = predictive_entropy
         policy_preference_divergence[idx] = preference_divergence
@@ -198,32 +199,36 @@ def _likelihood(model: PomdpModel, observation: tuple[int, ...]) -> np.ndarray:
     return likelihood
 
 
+def _preference_terms(model: PomdpModel) -> tuple[tuple[np.ndarray, float], ...]:
+    """Cache shifted log preferences and their normalizers across reports."""
+    terms = []
+    for logits in model.C:
+        shifted = logits - np.max(logits)
+        terms.append((shifted, float(np.log(np.exp(shifted).sum()))))
+    return tuple(terms)
+
+
 def _policy_proxy_components(
-    model: PomdpModel, posterior: np.ndarray
+    model: PomdpModel,
+    posterior: np.ndarray,
+    preferences: tuple[tuple[np.ndarray, float], ...] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    predictive_entropy_values = np.zeros(model.B.shape[2], dtype=float)
-    preference_divergence_values = np.zeros(model.B.shape[2], dtype=float)
+    """Score controls by cross entropy, keeping the diagnostic decomposition.
+
+    H(p) + KL(p || softmax(c)) = logsumexp(c) - p @ c. Subtracting
+    the logit maximum makes uniform preferences exact ties. Adding separately
+    rounded entropy and KL can otherwise change a subsequent argmax.
+    """
+    terms = _preference_terms(model) if preferences is None else preferences
+    entropy = np.zeros(model.B.shape[2], dtype=float)
+    scores = np.zeros_like(entropy)
     for control in range(model.B.shape[2]):
-        predicted_state = _normalize(model.B[:, :, control] @ posterior)
-        predictive_entropy = 0.0
-        preference_divergence = 0.0
-        for A_m, C_m in zip(model.A, model.C):
-            predicted_obs = _normalize(A_m @ predicted_state)
-            predictive_entropy += _entropy(predicted_obs)
-            preferred = _softmax(C_m)
-            preference_divergence += float(
-                np.sum(
-                    predicted_obs
-                    * (np.log(predicted_obs + 1e-12) - np.log(preferred + 1e-12))
-                )
-            )
-        predictive_entropy_values[control] = predictive_entropy
-        preference_divergence_values[control] = preference_divergence
-    return (
-        predictive_entropy_values,
-        preference_divergence_values,
-        predictive_entropy_values + preference_divergence_values,
-    )
+        state = _normalize(model.B[:, :, control] @ posterior)
+        for matrix, (logits, normalizer) in zip(model.A, terms, strict=True):
+            predicted = _normalize(matrix @ state)
+            entropy[control] += _entropy(predicted)
+            scores[control] += normalizer - predicted @ logits
+    return entropy, scores - entropy, scores
 
 
 def _pymdp_payload_shape_check(model: PomdpModel) -> bool:

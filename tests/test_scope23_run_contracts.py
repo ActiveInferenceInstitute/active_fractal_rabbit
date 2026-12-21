@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 import json
 import sys
 from dataclasses import replace
@@ -15,12 +14,12 @@ from active_fractal_rabbit.config import load_config
 from active_fractal_rabbit.fractal_dimension import run_fractal_dimension_sweep
 from active_fractal_rabbit.fractalrabbit import parse_waypoint_csv
 from active_fractal_rabbit.negative_controls import run_negative_controls
-from active_fractal_rabbit.types import PipelineResult
+from active_fractal_rabbit import study as full_study
+from study_fixtures import external_result
 
 ROOT = Path(__file__).resolve().parents[1]
 SMALL = ROOT / "data/fixtures/fractalrabbit_sample.csv"
 LARGE = ROOT / "data/fixtures/fractalrabbit_sample_large.csv"
-full_study = importlib.import_module("scripts.07_run_full_study")
 
 
 def _config(tmp_path, *, engine="reference", fixture=SMALL):
@@ -156,9 +155,7 @@ def test_scope23_contract_external_repeats_return_actual_paths_and_preserve_axes
         actual.parent.mkdir(parents=True)
         actual.write_bytes(SMALL.read_bytes())
         records.append(config)
-        return PipelineResult(
-            config.run_id, config_path, actual.parent, actual, {}, None, (), {}, {}
-        )
+        return external_result(actual, run_id=config.run_id, config_path=config_path)
 
     monkeypatch.setattr(full_study, "run_pipeline", producer)
     result = full_study._run_external_realization_repeats(base, path)
@@ -251,17 +248,7 @@ def test_scope23_contract_full_orchestration_preserves_current_result_custody(
     stale.parent.mkdir(parents=True)
     stale.write_text("stale-external")
     stale.with_name("metrics.json").write_text('{"mean_predictive_loss": 900}')
-    result = PipelineResult(
-        "custom",
-        Path("external.yaml"),
-        external.parent,
-        external,
-        {},
-        None,
-        (),
-        {"metrics": metrics},
-        {},
-    )
+    result = external_result(external, artifacts={"metrics": metrics})
     readers, forward_sources, current_losses = {}, [], []
     reader_names = {
         "run_and_write_anticipatory",

@@ -167,3 +167,41 @@ def test_each_traveller_starts_from_the_fitted_prior(filter_fn):
         joint = _likelihood(model, evidence[i]) * model.D
         np.testing.assert_allclose(result.posterior_states[i], joint / joint.sum())
         assert result.predictive_loss[i] == pytest.approx(-np.log(joint.sum()))
+
+
+def test_uniform_proxy_is_exact_and_first_control_wins_even_when_reordered():
+    from dataclasses import replace
+
+    original, seq = _model_sequence()
+    for order in ((0, 1), (1, 0)):
+        model = replace(
+            original,
+            B=original.B[:, :, order],
+            control_names=tuple(original.control_names[i] for i in order),
+        )
+        result = run_latent_inference(model, seq)
+        fixed = run_fixed_transition_baseline(model, seq, model.control_names[0])
+        np.testing.assert_array_equal(result.policy_posterior, 0.5)
+        np.testing.assert_array_equal(result.predictive_loss, fixed.predictive_loss)
+        np.testing.assert_array_equal(result.posterior_states, fixed.posterior_states)
+        np.testing.assert_allclose(
+            result.policy_proxy_score, sum(np.log(len(c)) for c in model.C)
+        )
+
+
+def test_proxy_keeps_real_preference_differences_with_extreme_logits():
+    from dataclasses import replace
+    from active_fractal_rabbit.inference import _policy_proxy_components
+
+    original = _toy_model()
+    model = replace(
+        original,
+        B=np.stack([np.eye(2), np.eye(2)[::-1]], axis=2),
+        C=(np.array([-2000.0, 0.0]), np.array([0.0, 0.0])),
+    )
+    entropy, divergence, scores = _policy_proxy_components(model, np.array([1.0, 0.0]))
+    # The less preferred outcome has very large finite surprisal, including
+    # when its exponent would underflow if we took log(softmax(logits)).
+    np.testing.assert_allclose(scores, [1800 + np.log(2), 400 + np.log(2)])
+    np.testing.assert_allclose(entropy + divergence, scores)
+    assert scores.argmin() == 1

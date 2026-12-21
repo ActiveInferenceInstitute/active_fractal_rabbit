@@ -58,7 +58,8 @@ def main() -> int:
         realization_seeds=realization_seeds,
         diagnostic_realization_seeds=(
             tuple(args.diagnostic_realization_seed)
-            if args.diagnostic_realization_seed else DEFAULT_GEN_SEEDS
+            if args.diagnostic_realization_seed
+            else DEFAULT_GEN_SEEDS
         ),
     )
 

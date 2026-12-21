@@ -165,7 +165,9 @@ else:
 
 2. **Fair Baseline Battery** (expand fair_inference.py)
    ```python
-   def fair_baseline_ladder(sequence, modalities=("location",), online_adapt=True, return_boost=1.0):
+   def fair_baseline_ladder(
+       sequence, modalities=("location",), online_adapt=True, return_boost=1.0
+   ):
        """Score the four mandatory baselines on the locked split:
        - dominant_cell (per-traveller visit mode)
        - first_order_pooled_markov (population transition)
@@ -835,14 +837,15 @@ The current default (4×4 grid, 4 travellers, 240 reports over 18 days) will lik
 if "multiscale" in lanes:
     print("Running multiscale inference sweep...")
     multiscale_output = run_multiscale_sweep(
-        config_path=config_path,
-        output_dir=Path(config.output_dir) / "multiscale"
+        config_path=config_path, output_dir=Path(config.output_dir) / "multiscale"
     )
     # Emit: comparison_metrics.json, mobility_probe.json, kill_gate_report.json
     print(f"  Confound controls: {multiscale_output['confound_controls']}")
     print(f"  Model wins: {multiscale_output['model_wins']}")
-    if not multiscale_output['kill_gates_passed']:
-        print(f"  WARNING: Kill gates failed — {multiscale_output['kill_gate_reasons']}")
+    if not multiscale_output["kill_gates_passed"]:
+        print(
+            f"  WARNING: Kill gates failed — {multiscale_output['kill_gate_reasons']}"
+        )
 ```
 
 ---

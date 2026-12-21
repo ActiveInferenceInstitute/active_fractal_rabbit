@@ -10,9 +10,15 @@ import os
 import subprocess
 from pathlib import Path
 
+from .multiplicity_ledger import read_source_ledger
 from .config import load_config
 from .sota_program_harness import canonical_run_parameter_violations
-from .variable_provenance import format_fmt, format_fmt6, write_token_provenance
+from .variable_provenance import (
+    format_fmt,
+    format_fmt6,
+    write_token_provenance,
+    study_result_tokens,
+)
 
 PAPER_TITLE = (
     "Active FractalRabbit: A Synthetic Benchmark for Belief Filtering Under "
@@ -90,8 +96,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
     anticipatory = _read_json(
         root / "output" / "runs" / "anticipatory_analysis.json", {}
     )
-    anticipatory_gap = anticipatory.get("gap_filling", {})
-    anticipatory_blind = anticipatory.get("location_blind_limit", {})
     partial_obs = _read_json(
         root / "output" / "runs" / "partial_observability_analysis.json", {}
     )
@@ -110,7 +114,9 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
     aif_regime_gate = _read_json(
         root / "output" / "runs" / "aif_regime_sota_gate.json", {}
     )
-    multiplicity = _read_json(root / "output" / "runs" / "multiplicity_ledger.json", {})
+    multiplicity = read_source_ledger(
+        root / "output" / "runs" / "multiplicity_ledger.json"
+    )
     _aif_regime_search = _read_json(
         root / "output" / "runs" / "aif_regime_search.json", {}
     )
@@ -296,11 +302,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
     fair_decomp = (
         fair_ladder.get("decomposition_nats", {})
         if isinstance(fair_ladder.get("decomposition_nats"), dict)
-        else {}
-    )
-    fair_noise = (
-        fair_inf.get("noise_sweep", {})
-        if isinstance(fair_inf.get("noise_sweep"), dict)
         else {}
     )
     fair_sota = (
@@ -494,23 +495,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         ),
         "DEEP_LATENT_BRIER_SKILL_VS_PERSISTENCE": _fmt(
             deep_latent_metrics.get("reference_brier_skill_vs_persistence", 0.0)
-        ),
-        "GAP_FILL_N_STEPS": str(anticipatory.get("n_gap_steps", 0)),
-        "GAP_FILL_PERSISTENCE_BRIER": _fmt(
-            anticipatory_gap.get("persistence_brier", 0.0)
-        ),
-        "GAP_FILL_FLAT_SKILL": _fmt(
-            anticipatory_gap.get("flat_skill_vs_persistence", 0.0)
-        ),
-        "GAP_FILL_SCRP_SKILL": _fmt(
-            anticipatory_gap.get("scrp_skill_vs_persistence", 0.0)
-        ),
-        "GAP_FILL_SPEED_EDGE": _fmt(anticipatory_gap.get("speed_clamp_edge", 0.0)),
-        "BLIND_LIMIT_FLAT_SKILL": _fmt(
-            anticipatory_blind.get("flat_skill_vs_persistence", 0.0)
-        ),
-        "BLIND_LIMIT_SCRP_SKILL": _fmt(
-            anticipatory_blind.get("scrp_skill_vs_persistence", 0.0)
         ),
         "PARTIAL_OBS_N_CELLS": _fmt(partial_obs.get("n_cells", 0)),
         "PARTIAL_OBS_CLEAN_ADVANTAGE": _fmt(
@@ -857,9 +841,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
             and "fraction_random_beaten" in efe_lane["budgets"][0]
             else "unavailable"
         ),
-        "ANOMALY_VFE_AUC_RARE": _fmt(anomaly.get("vfe_auc_rare", 0.0)),
-        "ANOMALY_VFE_AUC_RANDOM": _fmt(anomaly.get("vfe_auc_random", 0.0)),
-        "ANOMALY_NOVELTY_AUC": _fmt(anomaly.get("novelty_auc", 0.0)),
         "STRUCTURE_DEEP_LATENT_TV": _fmt(structure_ext.get("tv_deep_latent", 0.0)),
         "STRUCTURE_DYNAMICS_ONLY_TV": _fmt(structure_ext.get("tv_dynamics_only", 0.0)),
         "STRUCTURE_PREFERRED_JACCARD": _fmt(
@@ -875,10 +856,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         ),
         "STRUCTURE_CROSS_DYNAMICS_ONLY_TV_MEAN": _fmt(
             structure_cross.get("tv_dynamics_only", {}).get("mean", 0.0)
-        ),
-        "MISSION_EFE_RESOLVED": _fmt(mission.get("resolved", {}).get("efe", 0.0)),
-        "MISSION_PRAGMATIC_RESOLVED": _fmt(
-            mission.get("resolved", {}).get("pragmatic", 0.0)
         ),
         "FRONTIER_ALL_MASS": _fmt(
             frontier_rows.get("all", {}).get("mean_mass_on_true_cell", 0.0)
@@ -914,6 +891,11 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         ),
         "UPSTREAM_SENSITIVITY_ATTEMPTS": str(
             len(upstream_sensitivity.get("attempted_commits", []))
+        ),
+        "UPSTREAM_SENSITIVITY_EXECUTED": (
+            str(len(upstream_sensitivity["executed_commits"]))
+            if isinstance(upstream_sensitivity.get("executed_commits"), list)
+            else "unavailable"
         ),
         "FRACTAL_DIMENSION_SWEEP_STATUS": str(
             fractal_dimension.get("status", "unavailable")
@@ -1148,12 +1130,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         "FACTORIAL_PYMDP_PARTICLE_LOSS": _fmt_nullable(
             factorial_metrics.get("particle_state_space_mean_predictive_loss")
         ),
-        "FACTORIAL_PYMDP_MATCHED_PRIOR_DELTA": _fmt_nullable(
-            factorial_metrics.get("factorial_pymdp_matched_prior_max_abs_delta")
-        ),
-        "FACTORIAL_PYMDP_MEAN_FIELD_EXACT_GAP": _fmt_nullable(
-            factorial_metrics.get("factorial_pymdp_mean_field_exact_gap")
-        ),
         "FACTORIAL_PYMDP_TABLE": _factorial_table(
             factorial_pymdp.get("model_rows", [])
         ),
@@ -1255,9 +1231,6 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         "FAIR_AIF_BOOST_LOSS": _fmt_nullable(fair_losses.get("honest_aif_plus_boost")),
         "FAIR_SOFT_MARG_GAIN": _fmt_nullable(
             fair_decomp.get("soft_marginalization_gain")
-        ),
-        "FAIR_NOISE_ADV_HIGH": _fmt_nullable(
-            (fair_noise.get("advantage_range_nats") or [None, None])[1]
         ),
         "FAIR_SOTA_AIF_BEST_RATE": str(
             fair_sota.get("aif_class_best_fair_rate", "unavailable")
@@ -1499,6 +1472,24 @@ def compute_variables(project_root: str | Path | None = None) -> dict[str, str]:
         ),
         "FIG_CAPTION_DATAFLOW": _caption(entries, "dataflow"),
     }
+    variables.update(
+        study_result_tokens(
+            {
+                "anticipatory_analysis": anticipatory,
+                "mission_collection_analysis": mission,
+                "model_comparison_leaderboard": model_comparison,
+                "structure_recovery_analysis": structure,
+                "forward_gates_summary": forward_gates,
+                "anomaly_analysis": anomaly,
+                "hardened_anomaly_analysis": hardened_anomaly,
+                "factorial_pymdp_analysis_fixture": factorial_pymdp,
+                "privacy_utility_frontier_repeats": privacy_utility_repeats,
+                "multiplicity_ledger": multiplicity,
+                "partial_observability_analysis": partial_obs,
+                "fair_inference": fair_inf,
+            }
+        )
+    )
     variables.update(_gnn_variables(root))
     return variables
 
@@ -1783,29 +1774,19 @@ def _fmt_nullable(value: object) -> str:
 
 
 def _factorial_table(rows: object) -> str:
-    if not isinstance(rows, list) or not rows:
-        return "| model | implemented | mean predictive loss | interpretability surface |\n| --- | --- | --- | --- |\n"
+    """Keep the prediction target and denominator adjacent to each loss."""
     lines = [
-        "| model | implemented | mean predictive loss (nats) | interpretability surface |",
-        "| --- | --- | --- | --- |",
+        "| model | prediction target | scored rows | loss (nats) |",
+        "| --- | --- | ---: | ---: |",
     ]
-    for row in rows:
+    for row in rows if isinstance(rows, list) else []:
         if not isinstance(row, dict):
             continue
-        loss = row.get("mean_predictive_loss")
-        loss_text = (
-            f"{float(loss):.3f}"
-            if isinstance(loss, int | float)
-            else _status_cell(row.get("status", "n/a"))
-        )
-        lines.append(
-            "| `{model}` | {implemented} | {loss} | {surface} |".format(
-                model=row.get("model", "unknown"),
-                implemented="yes" if row.get("implemented") else "planned",
-                loss=loss_text,
-                surface=str(row.get("interpretability_surface", "")),
-            )
-        )
+        name = row.get("model", "unknown")
+        target = row.get("prediction_target") or "unavailable"
+        n = _fmt_nullable(row.get("n_scored_steps"))
+        loss = _fmt_nullable(row.get("mean_predictive_loss"))
+        lines.append(f"| `{name}` | {target} | {n} | {loss} |")
     return "\n".join(lines)
 
 
@@ -2044,7 +2025,8 @@ def _sparsity_table(levels: list[dict[str, object]]) -> str:
             "| {rpt} | {full} | {mass} | {top1} | {entropy} | {vfe} |".format(
                 rpt=_fmt(float(level["mean_reports_per_traveller"])),
                 full=_fmt(float(level["full_mean_mass_on_true_cell"])),
-                mass=_fmt(float(level["latent_mean_mass_on_true_cell"])),
+                # Adjacent densities can differ only in the fourth decimal.
+                mass=f"{float(level['latent_mean_mass_on_true_cell']):.4f}",
                 top1=_fmt(float(level["latent_top1_accuracy"])),
                 entropy=_fmt(float(level["latent_mean_posterior_entropy"])),
                 vfe=_fmt(float(level["pymdp_latent_mean_vfe"])),

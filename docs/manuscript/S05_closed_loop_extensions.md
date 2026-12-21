@@ -55,15 +55,14 @@ traveller's reports are deterministically subsampled (seeded by the root
 deep-latent models are re-estimated from scratch and scored against the exact
 ground-truth cell, and the pymdp lane validates the released state updater on
 deterministic sentinel rows at each sparsity level rather than running a full
-deep-latent agent pass. The result is a recovery-versus-sparsity curve rather
-than a single operating point — and the curve's direction is read from the
-artifact, not assumed: under this deterministic subsampling the deep-latent
-recovery mass does not fall monotonically as reports thin (densest-level mean
-mass on the true cell {{SPARSITY_DENSEST_LATENT_MASS}} against
-{{SPARSITY_SPARSEST_LATENT_MASS}} at the sparsest level, which currently
-scores highest), so the lane measures how sparsity reprices the available
-evidence rather than demonstrating degradation.
+deep-latent agent pass. Mean mass on the true cell changes from
+{{SPARSITY_DENSEST_LATENT_MASS}} with all reports to
+{{SPARSITY_SPARSEST_LATENT_MASS}} at the sparsest level. The intervening
+levels matter because this curve is nonmonotonic. The primary subsample
+at each density and the average over additional subsamples can rank the
+levels differently. The additional runs vary which reports survive within
+one fixture, so their range describes sensitivity to that choice.
 
 ## Holdout Scoring Remains Additive Under Fixed Discretization {#sec:closed-loop-holdout}
 
-The experiment layer also supports holdout scoring as an additional pass. When `experiment.holdout_fraction` is positive, the last configured fraction of each traveller's chronologically ordered waypoints is held out (each traveller always keeps at least two training rows), the `A`/`B`/`D` tensors are re-estimated from the training rows only, and the filter is re-run over the full ordered sequence while aggregating predictive loss and posterior entropy only at holdout indices. The primary full-data metrics are never replaced by this pass; the holdout keys are additive. Discretization bin edges remain shared with the full lane, so the holdout numbers measure out-of-sample tensor estimation under a fixed discretization rather than a fully leakage-free protocol; this boundary is restated in [@sec:limitations].
+When `experiment.holdout_fraction` is positive, the pipeline holds out the last configured fraction of each traveller's ordered reports and retains at least two training rows per traveller. Training rows determine quantile edges, automatic spatial bounds and the median burst cutoff. Configured fixed bounds and thresholds remain fixed. The pipeline then transforms all observations, estimates `A`, `B` and `D` from training rows and filters the full sequence in temporal order. Only withheld reports contribute to the additional loss and entropy summaries. The full-data fit and this temporal holdout pass have separate entries in `output/runs/default/metrics.json` ([@sec:limitations]).

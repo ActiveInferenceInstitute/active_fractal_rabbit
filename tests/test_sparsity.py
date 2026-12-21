@@ -137,3 +137,21 @@ def test_sparsity_levels_emit_actual_fraction_and_calibration(tmp_path) -> None:
         assert level["full_brier"] < level["latent_brier"]
         assert level["full_brier_skill_score"] > level["latent_brier_skill_score"]
     assert "actual_fraction" in payload["caveat"]
+
+
+def test_report_density_peaks_are_specific_to_estimator(tmp_path):
+    path = run_sparsity_analysis(_config(tmp_path))
+    data = json.loads(path.read_text())
+    for estimator, key in (
+        ("primary", "latent_mean_mass_on_true_cell"),
+        ("resample_mean", "latent_mean_mass_subsample_mean"),
+    ):
+        highest = max(row[key] for row in data["levels"])
+        assert data["peak_mean_reports_per_traveller"][estimator] == [
+            row["mean_reports_per_traveller"]
+            for row in data["levels"]
+            if row[key] == highest
+        ]
+    assert "additional draws only" in data["caveat"]
+    with pytest.raises(ValueError, match="fractions"):
+        run_sparsity_analysis(_config(tmp_path), fractions=())

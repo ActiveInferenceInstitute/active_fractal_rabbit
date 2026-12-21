@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 import pytest
+from study_fixtures import sign_grid
 
 from active_fractal_rabbit.aif_regime_search import gate_payload as regime_gate_payload
 from active_fractal_rabbit.challenge_pack import (
@@ -308,7 +309,7 @@ def _seed_joint_diagnostics(root: Path) -> None:
         "run_parameters": {"lanes": [lane], "n_boot": 2000},
         "diagnostic_lanes": {
             lane: {
-                "one_sided_p": 0.9,
+                "one_sided_p": 1801 / 2001,
                 "mean_difference_nats_fair_minus_aif": -0.02,
                 "clustered_ci_low": -0.1,
                 "clustered_ci_high": 0.1,
@@ -329,6 +330,8 @@ def _seed_joint_diagnostics(root: Path) -> None:
     grid_path.write_text(json.dumps(grid))
     gate_path = runs / "sota_program_gate.json"
     gate = json.loads(gate_path.read_text())
+    row = grid["diagnostic_lanes"][lane]
+    gate["lanes"] = {name: dict(row) for name in CANONICAL_LANES}
     gate["run_parameters"].update(
         diagnostic_lanes=[lane],
         diagnostic_artifact_sha256=hashlib.sha256(grid_path.read_bytes()).hexdigest(),
@@ -337,7 +340,6 @@ def _seed_joint_diagnostics(root: Path) -> None:
     search_path = runs / "aif_regime_search.json"
     search = json.loads(search_path.read_text())
     regime_id = next(iter(search["regime_summaries"]))
-    row = grid["diagnostic_lanes"][lane]
     seeds = [20260625]
     diagnostic_csv = runs / "aif_regime_diagnostic_repetitions.csv"
     diagnostic_csv.write_bytes((runs / "aif_regime_search.csv").read_bytes())
@@ -353,9 +355,25 @@ def _seed_joint_diagnostics(root: Path) -> None:
     }
     search.update(
         claim="Deterministic challenge-pack input fixture; no scientific qualification.",
-        run_parameters={"n_boot": 2000},
+        run_parameters={
+            "n_boot": 2000,
+            "regime_ids": [regime_id],
+            "realization_seeds": seeds,
+        },
+        regime_summaries={
+            regime_id: {**search["regime_summaries"][regime_id], **summary}
+        },
         regime_definitions={},
-        realization_summaries=[],
+        realization_summaries=[
+            {
+                "regime_id": regime_id,
+                "realization_seed": seeds[0],
+                **row,
+                "leakage_floor_ok": True,
+                "one_sided_p": row["one_sided_p"],
+                "realization_clears": False,
+            }
+        ],
         leaderboard_columns=[],
         blocked_candidate_families=[],
         diagnostic_repetitions={
@@ -369,6 +387,8 @@ def _seed_joint_diagnostics(root: Path) -> None:
                 {
                     "regime_id": regime_id,
                     "realization_seed": seeds[0],
+                    **row,
+                    "leakage_floor_ok": True,
                     "one_sided_p": row["one_sided_p"],
                     "realization_clears": False,
                 }
@@ -395,9 +415,7 @@ def _seed_joint_diagnostics(root: Path) -> None:
     (runs / "partial_observability_analysis.json").write_text(
         json.dumps(
             {
-                "cross_realization_n_draws": 5,
-                "cross_realization_sign_stable_under_noise": True,
-                "cross_realization_min_fraction_positive_under_noise": 1.0,
+                **sign_grid(5, True),
                 "max_noise_advantage_nats": 0.7,
             }
         )
@@ -599,3 +617,133 @@ def test_scope23_contract_pack_rejects_incomplete_or_mismatched_companions(
     with pytest.raises(ValueError):
         build_open_challenge_pack(tmp_path)
     assert not (tmp_path / "output/runs/open_challenge_pack.json").exists()
+
+
+@pytest.mark.parametrize(
+    "status,flag",
+    [
+        ("promotion_ready", True),
+        ("promotion_ready", False),
+        ("blocked_external_realizations_incomplete", True),
+    ],
+)
+def test_unbound_fair_promotion_must_not_reach_pack(tmp_path, status, flag):
+    _seed_pack_project(tmp_path)
+    source = tmp_path / "output/runs/fair_inference_external_realizations.json"
+    data = json.loads(source.read_text())
+    data.update(
+        status=status,
+        can_promote_beyond_fixture_language=flag,
+        all_required_completed=True,
+        completed_count=4,
+    )
+    source.write_text(json.dumps(data))
+    with pytest.raises(ValueError, match="fair.*promotion"):
+        build_open_challenge_pack(tmp_path)
+
+
+@pytest.mark.parametrize(
+    "damage", ["duplicate", "missing_raw", "flipped", "substitution", "digest"]
+)
+def test_all_family_consumers_refuse_inconsistent_ledgers(tmp_path, damage):
+    from active_fractal_rabbit import release
+    from active_fractal_rabbit.multiplicity_ledger import (
+        build_multiplicity_ledger,
+        diagnostic_family_evidence,
+    )
+    from active_fractal_rabbit.study_checks import _ledger
+
+    _seed_pack_project(tmp_path)
+    runs = tmp_path / "output/runs"
+    path = runs / "multiplicity_ledger.json"
+    valid = json.loads(path.read_bytes())
+    required = (
+        "output/runs/aif_regime_diagnostic_repetitions.csv",
+        "output/runs/multiplicity_ledger.json",
+    )
+
+    def issues():
+        manifest = release.build_release_manifest(tmp_path, required_paths=required)
+        return release.verify_release_manifest(
+            manifest, expected_required_paths=required
+        )
+
+    _ledger(valid)
+    assert diagnostic_family_evidence(runs, valid)["current"] is True
+    assert build_open_challenge_pack(tmp_path).is_file()
+    assert not any(issues().values())
+    changed = json.loads(path.read_bytes())
+    row = changed["comparisons"][0]
+    if damage == "duplicate":
+        changed["comparisons"].append(row)
+    elif damage == "missing_raw":
+        del row["bootstrap_p"]
+    elif damage == "flipped":
+        row["holm_survives"] = not row["holm_survives"]
+    elif damage == "digest":
+        changed["source_artifact_sha256"]["aif_regime_search.json"] = "0" * 64
+    else:
+        # A valid ledger for different inputs, rebound to the original file hashes.
+        source = runs / "sota_program_gate.json"
+        raw = source.read_bytes()
+        other = json.loads(raw)
+        lane = other["lanes"]["gravity"]
+        lane.update(
+            one_sided_p=1 / 2001,
+            aif_beats_strongest_fair=True,
+            mean_difference_nats_fair_minus_aif=0.02,
+            clustered_ci_low=0.01,
+        )
+        source.write_text(json.dumps(other))
+        changed = build_multiplicity_ledger(tmp_path)
+        source.write_bytes(raw)
+        changed["source_artifact_sha256"] = valid["source_artifact_sha256"]
+        assert changed["holm"]["n_survivors"] == valid["holm"]["n_survivors"] + 1
+    path.write_text(json.dumps(changed))
+    if damage != "substitution":
+        with pytest.raises((ValueError, KeyError)):
+            _ledger(changed)
+    assert diagnostic_family_evidence(runs, changed)["current"] is False
+    with pytest.raises(ValueError):
+        build_open_challenge_pack(tmp_path)
+    assert any(issues().values())
+    path.write_text(json.dumps(valid))
+    assert diagnostic_family_evidence(runs, valid)["current"] is True
+    assert not any(issues().values())
+
+
+def test_figure_reader_rejects_ledger_disagreeing_with_original_tables(tmp_path):
+    from active_fractal_rabbit.figure_renderers.inputs import _load_run_summaries
+    from active_fractal_rabbit.multiplicity_ledger import MultiplicityLedgerError
+
+    _seed_pack_project(tmp_path)
+    runs = tmp_path / "output/runs"
+    assert _load_run_summaries(runs)["multiplicity_ledger"]["family_size"] > 0
+    path = runs / "multiplicity_ledger.json"
+    ledger = json.loads(path.read_bytes())
+    ledger["comparisons"][0]["mean_advantage_nats"] -= 0.01
+    path.write_text(json.dumps(ledger))
+    with pytest.raises(MultiplicityLedgerError):
+        _load_run_summaries(runs)
+
+
+@pytest.mark.parametrize("compact", [True, False])
+def test_source_reader_rejects_stripped_metadata_beside_producers(tmp_path, compact):
+    from active_fractal_rabbit.multiplicity_ledger import (
+        MultiplicityLedgerError,
+        read_source_ledger,
+    )
+
+    _seed_pack_project(tmp_path)
+    path = tmp_path / "output/runs/multiplicity_ledger.json"
+    ledger = read_source_ledger(path)
+    for field in ("schema", "probability_precision", "source_artifact_sha256"):
+        del ledger[field]
+    if compact:
+        ledger = {"comparisons": ledger["comparisons"]}
+    ledger["comparisons"][0]["holm_survives"] = not ledger["comparisons"][0][
+        "holm_survives"
+    ]
+    path.write_text(json.dumps(ledger))
+    with pytest.raises(MultiplicityLedgerError):
+        read_source_ledger(path)
