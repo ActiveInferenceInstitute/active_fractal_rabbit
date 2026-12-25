@@ -63,7 +63,7 @@ its virtualenv is absent.
 [The machine-readable pin](../.github/gnn-pin.json) records the release tag,
 source revision, package version, and record date. [The conformance pointer](../.github/GNN.md#canonical-pin)
 shows those coordinates alongside the gate that reads them. Consult the
-[upstream syntax reference](https://github.com/ActiveInferenceInstitute/Generalized_Notation_Notation/blob/574a43ed25670d52e1e6c0a8418ab25cb2f47041/docs/gnn/reference/gnn_syntax.md)
+[upstream syntax reference](https://github.com/ActiveInferenceInstitute/Generalized_Notation_Notation/blob/fe5f9cc0d717e71e3855e0029843da4cc98ef3d4/docs/gnn/reference/gnn_syntax.md)
 from that source revision.
 
 Run the model checks from this repository root:

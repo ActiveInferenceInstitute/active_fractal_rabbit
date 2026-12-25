@@ -72,7 +72,7 @@ The current scaffold emits:
   guard, a within-regime model-comparison leaderboard, and a repeated
   online-transition adaptation ablation whose completed evidence is separated
   from forward work. See the [GNN v6.0.0 downstream adoption
-  guide](https://github.com/ActiveInferenceInstitute/Generalized_Notation_Notation/blob/574a43ed25670d52e1e6c0a8418ab25cb2f47041/docs/gnn/integration/downstream_adoption.md)
+  guide](https://github.com/ActiveInferenceInstitute/Generalized_Notation_Notation/blob/fe5f9cc0d717e71e3855e0029843da4cc98ef3d4/docs/gnn/integration/downstream_adoption.md)
   for repositories that consume the notation;
 - return-structure, variance-band, upstream-sensitivity, fractal-dimension,
   circadian-phase, sequence-baseline, reporting-process/missingness,
