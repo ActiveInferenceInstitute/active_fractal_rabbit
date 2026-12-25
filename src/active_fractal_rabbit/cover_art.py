@@ -138,14 +138,14 @@ def _read_json(path: Path) -> dict[str, Any]:
 def _fmt_float(value: object) -> str:
     try:
         return f"{float(value):.3f}"
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return "n/a"
 
 
 def _fmt_sci(value: object) -> str:
     try:
         return f"{float(value):.1e}"
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return "n/a"
 
 
@@ -257,7 +257,7 @@ def _draw_lattice(
         try:
             x_bin = min(bins - 1, max(0, int(float(row["x_bin"]))))
             y_bin = min(bins - 1, max(0, int(float(row["y_bin"]))))
-        except (KeyError, ValueError):
+        except KeyError, ValueError:
             continue
         grid[y_bin, x_bin] += 1.0
     max_count = float(grid.max()) if grid.size else 1.0

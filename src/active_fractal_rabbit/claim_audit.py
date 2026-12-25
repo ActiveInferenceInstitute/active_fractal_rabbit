@@ -656,7 +656,7 @@ def _verify_named_metric(root: Path, source: str, field: str, stated: float) -> 
             (root / source).read_bytes(), object_pairs_hook=_unique_object
         )
         value = payload.get(field) if isinstance(payload, dict) else None
-    except (ValueError, OSError):
+    except ValueError, OSError:
         value = None
     measured = value if type(value) in (int, float) and math.isfinite(value) else None
     return {
@@ -731,7 +731,7 @@ def _verify_ledger_numeric_content(
         for json_path in json_paths:
             try:
                 payload = json.loads((root / json_path).read_text(encoding="utf-8"))
-            except (json.JSONDecodeError, OSError):
+            except json.JSONDecodeError, OSError:
                 continue
             artifact_numbers |= _flatten_json_numbers(payload)
         for number in claim_numbers:

@@ -565,14 +565,14 @@ def canonical_run_parameter_violations(
     for key, expected in expected_ints.items():
         try:
             actual = int(run_parameters.get(key))  # type: ignore[arg-type]
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             violations.append(f"{key} missing or non-integer")
             continue
         if actual != expected:
             violations.append(f"{key}={actual} expected {expected}")
     try:
         eps = float(run_parameters.get("eps"))  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         violations.append("eps missing or non-numeric")
     else:
         if abs(eps - DEFAULT_EPS) > 1e-12:

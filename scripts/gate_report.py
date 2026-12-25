@@ -84,7 +84,7 @@ def _evidence(arm: str, output: str) -> str:
 def _load_average() -> str:
     try:
         return ", ".join(f"{value:.2f}" for value in os.getloadavg())
-    except (AttributeError, OSError):
+    except AttributeError, OSError:
         return "unavailable"
 
 

@@ -374,7 +374,7 @@ def _content_md5(path: Path) -> str:
 def _float(value: object) -> float:
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return 0.0
 
 
