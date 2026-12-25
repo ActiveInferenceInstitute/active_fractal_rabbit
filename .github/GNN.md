@@ -13,7 +13,7 @@ environment. The pin is the gate; it is never a convenience input.
 - Upstream repository:
   `https://github.com/ActiveInferenceInstitute/Generalized_Notation_Notation.git`
 - Tag: `v6.0.0`
-- Revision: `574a43ed25670d52e1e6c0a8418ab25cb2f47041` (the commit the tag
+- Revision: `fe5f9cc0d717e71e3855e0029843da4cc98ef3d4` (the commit the tag
   dereferences to)
 - Upstream version: `6.0.0`
 - Pinned and recorded on: `2026-12-06`
