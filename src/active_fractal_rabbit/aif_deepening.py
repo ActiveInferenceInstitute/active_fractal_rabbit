@@ -187,6 +187,6 @@ def _read_json(path: Path) -> dict[str, Any]:
         loaded = json.loads(
             path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object
         )
-    except (OSError, ValueError):
+    except OSError, ValueError:
         return {}
     return loaded if isinstance(loaded, dict) else {}

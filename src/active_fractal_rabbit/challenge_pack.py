@@ -527,7 +527,7 @@ def _coerce_row(row: dict[str, object]) -> dict[str, object]:
 def _float_or_none(value: object) -> float | None:
     try:
         return float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
 
 

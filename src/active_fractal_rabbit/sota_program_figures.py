@@ -10,7 +10,7 @@ def _maybe_float(value: object) -> float | None:
         return None
     try:
         parsed = float(value)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         return None
     return parsed if isfinite(parsed) else None
 

@@ -202,7 +202,7 @@ def _canonical_aif_regime_artifacts_exist(root: Path) -> bool:
             != hashlib.sha256(csv_path.read_bytes()).hexdigest()
         ):
             return False
-    except (OSError, ValueError, KeyError, TypeError):
+    except OSError, ValueError, KeyError, TypeError:
         return False
     regimes = payload.get("regime_summaries", {})
     return isinstance(regimes, dict) and {

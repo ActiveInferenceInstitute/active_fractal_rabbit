@@ -219,7 +219,7 @@ def _audit_style_provenance(
         raw_value = font_contract.get(field)
         try:
             value = float(raw_value)
-        except (TypeError, ValueError):
+        except TypeError, ValueError:
             violations.append(f"font contract field {field} is not numeric")
             continue
         if value < floor:

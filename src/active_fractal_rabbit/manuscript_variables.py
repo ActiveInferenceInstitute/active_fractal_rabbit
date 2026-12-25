@@ -1746,7 +1746,7 @@ def _variance_metric(summary: dict[str, object], metric: str, field: str) -> str
     # the render on the token/artifact mismatch instead of shipping it).
     try:
         n_realizations = int(summary.get("n_realizations", 0) or 0)
-    except (TypeError, ValueError):
+    except TypeError, ValueError:
         n_realizations = 0
     if n_realizations < 2:
         return "unavailable"
