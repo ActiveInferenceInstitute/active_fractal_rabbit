@@ -30,7 +30,9 @@ The interpreter is pinned by `.python-version` to the same CPython minor that CI
 installs (`python-version` in `.github/workflows/ci.yml`). Keep the two equal:
 without the pin, `uv` picks the newest installed interpreter, and a newer CPython
 than the locked wheels support (for example `jaxlib` on 3.15) makes
-`uv sync --frozen` fail.
+`uv sync --frozen` fail. `pyproject.toml` declares the same single supported
+range (`>=3.14,<3.15`), so no interpreter outside the CI-tested minor is
+advertised.
 
 CI uses two jobs: `gate` (display name `gate (lint, tests, docs)`) runs the
 first four arms after one `uv sync --frozen --extra dev`, and `gnn-conformance`

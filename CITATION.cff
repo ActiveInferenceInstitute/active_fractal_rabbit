@@ -23,6 +23,9 @@ abstract: >-
   Active FractalRabbit is a fixture-first synthetic waypoint analysis scaffold
   for active-inference, POMDP, null-model, privacy-minimization, and
   claim-boundary experiments on pinned FractalRabbit simulator outputs.
+  The versioned DOI 10.5281/zenodo.21330637 identifies the frozen July 2026
+  archive (v0.2.0). Package version 2026.12.16 identifies later development
+  source, not that deposit.
 keywords:
   - active inference
   - POMDP
