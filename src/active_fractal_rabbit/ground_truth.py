@@ -69,8 +69,13 @@ def state_recovery(
     sequence: ObservationSequence,
     posterior: np.ndarray,
     prefix: str,
+    *,
+    selected_indices: tuple[int, ...] | None = None,
 ) -> tuple[dict[str, float], np.ndarray, np.ndarray]:
     """Score a posterior trace against the exact true latent cell per report.
+
+    For a partial trace, selected_indices gives the source row of each
+    posterior row in order. Use the original discretization of the cells.
 
     Returns (metrics, mass_on_true, top1_correct). ``mass_on_true[t]`` is the
     posterior probability assigned to the true cell at step ``t``;
@@ -78,6 +83,17 @@ def state_recovery(
     """
 
     true_cells = np.asarray(sequence.spatial_states, dtype=int)
+    if selected_indices is not None:
+        if (
+            not selected_indices
+            or selected_indices[0] < 0
+            or selected_indices[-1] >= len(true_cells)
+            or any(a >= b for a, b in zip(selected_indices, selected_indices[1:]))
+        ):
+            raise ValueError(
+                "selected_indices must be increasing, nonempty and in range"
+            )
+        true_cells = true_cells[list(selected_indices)]
     if posterior.shape[0] != true_cells.shape[0]:
         raise ValueError("posterior length does not match the observation count")
     if posterior.shape[1] <= int(true_cells.max()):

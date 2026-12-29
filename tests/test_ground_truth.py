@@ -107,6 +107,26 @@ def test_state_recovery_hand_computed() -> None:
         state_recovery(sequence, posterior[:-1], "probe")
 
 
+def test_state_recovery_aligns_partial_trace_with_original_cells() -> None:
+    config = load_config(ROOT / "configs" / "default.yaml")
+    sequence = discretize_observations(parse_waypoint_csv(FIXTURE), config.inference)
+    n = len(sequence.observations)
+    selected = (0, n // 2, n - 1)
+    true_cells = sequence.spatial_states[list(selected)]
+    posterior = np.eye(sequence.num_spatial_states)[true_cells]
+    assert not np.array_equal(true_cells, sequence.spatial_states[: len(selected)])
+    metrics, mass, _ = state_recovery(
+        sequence, posterior, "sentinel", selected_indices=selected
+    )
+    np.testing.assert_array_equal(mass, np.ones(len(selected)))
+    assert metrics["sentinel_mean_mass_on_true_cell"] == 1.0
+    with pytest.raises(ValueError, match="length"):
+        state_recovery(sequence, posterior[:-1], "sentinel", selected_indices=selected)
+    for invalid in ((), (-1,), (n,), (0, 0), (2, 1)):
+        with pytest.raises(ValueError, match="selected_indices"):
+            state_recovery(sequence, posterior, "sentinel", selected_indices=invalid)
+
+
 def test_deep_latent_recovery_strictly_below_location_observing() -> None:
     """Directional probe: removing location evidence must reduce true-cell mass."""
 
