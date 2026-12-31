@@ -31,7 +31,7 @@ from .observations import discretize_observations
 from .pomdp import build_pomdp
 from .pymdp_agent import run_pymdp_inference
 
-SPARSITY_SCHEMA = "active-fractal-rabbit-sparsity-v1"
+SPARSITY_SCHEMA = "active-fractal-rabbit-sparsity-v2"
 DEFAULT_FRACTIONS = (1.0, 0.75, 0.5, 0.25)
 DEEP_LATENT_MODALITIES = ("time_of_day", "speed", "report_burst")
 SPARSITY_PYMDP_VALIDATION_MAX_STEPS = 32
@@ -108,7 +108,10 @@ def run_sparsity_analysis(
             validation_indices=pymdp_validation_indices,
         )
         pymdp_metrics, _, _ = state_recovery(
-            sequence, latent.posterior_states, "pymdp_latent"
+            sequence,
+            pymdp.posterior_states,
+            "pymdp_latent_sentinel",
+            selected_indices=pymdp_validation_indices,
         )
         # Additive subsample-resampling band on the deep-latent recovery: resample
         # the SAME fraction under independent seeds so the reported single-subsample
@@ -177,8 +180,8 @@ def run_sparsity_analysis(
                     latent_model.D.size,
                     sequence.is_first_observation,
                 ),
-                "pymdp_latent_mean_mass_on_true_cell": pymdp_metrics[
-                    "pymdp_latent_mean_mass_on_true_cell"
+                "pymdp_latent_sentinel_mean_mass_on_true_cell": pymdp_metrics[
+                    "pymdp_latent_sentinel_mean_mass_on_true_cell"
                 ],
                 "pymdp_latent_mean_vfe": pymdp.metrics["pymdp_mean_vfe"],
                 "pymdp_exact_inference_max_abs_delta": pymdp.metrics[
@@ -230,7 +233,8 @@ def run_sparsity_analysis(
             f"{', '.join(f'{x:g}' for x in resample_peak)} reports per traveller. The plotted range "
             "covers those additional draws only. It may exclude the primary estimate and conveys no "
             "population confidence level. Each traveller retains at least two reports, so actual_fraction "
-            "records the achieved density. The pymdp check uses deterministic sentinel rows. "
+            "records the achieved density. The pymdp recovery score uses only the deterministic sentinel rows "
+            "counted by pymdp_validation_rows. Reference recovery uses all retained reports. "
             "The full model observes the cell directly. These are synthetic measurements, not empirical mobility findings."
         ),
     }

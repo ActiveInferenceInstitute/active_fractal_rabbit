@@ -4,10 +4,19 @@ import json
 import textwrap
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from active_fractal_rabbit.config import FRACTALRABBIT_PINNED_COMMIT
-from active_fractal_rabbit.sparsity import SPARSITY_SCHEMA, run_sparsity_analysis
+from active_fractal_rabbit.config import FRACTALRABBIT_PINNED_COMMIT, load_config
+from active_fractal_rabbit.fractalrabbit import parse_waypoint_csv
+from active_fractal_rabbit.observations import discretize_observations
+from active_fractal_rabbit.pomdp import build_pomdp
+from active_fractal_rabbit.pymdp_agent import run_pymdp_inference
+from active_fractal_rabbit.sparsity import (
+    DEEP_LATENT_MODALITIES,
+    SPARSITY_SCHEMA,
+    run_sparsity_analysis,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE = (ROOT / "data" / "fixtures" / "fractalrabbit_sample_large.csv").resolve()
@@ -40,10 +49,11 @@ def _config(tmp_path: Path, seed: int = 7) -> Path:
 
 
 def test_sparsity_analysis_schema_and_monotone_evidence(tmp_path) -> None:
-    summary_path = run_sparsity_analysis(_config(tmp_path))
+    config_path = _config(tmp_path)
+    summary_path = run_sparsity_analysis(config_path)
     payload = json.loads(summary_path.read_text(encoding="utf-8"))
 
-    assert payload["schema"] == SPARSITY_SCHEMA
+    assert payload["schema"] == SPARSITY_SCHEMA == "active-fractal-rabbit-sparsity-v2"
     assert payload["n_levels"] == 4
     levels = sorted(payload["levels"], key=lambda item: item["fraction"], reverse=True)
     assert [level["fraction"] for level in levels] == [1.0, 0.75, 0.5, 0.25]
@@ -60,11 +70,34 @@ def test_sparsity_analysis_schema_and_monotone_evidence(tmp_path) -> None:
         # pymdp matched-prior validation holds at every level
         assert level["pymdp_exact_inference_max_abs_delta"] < 1e-4
         assert level["pymdp_validation_rows"] == 32.0
+        assert "pymdp_latent_mean_mass_on_true_cell" not in level
+        assert 0.0 <= level["pymdp_latent_sentinel_mean_mass_on_true_cell"] <= 1.0
         assert level["pymdp_source_observation_rows"] == level["n_reports"]
         assert 0.0 < level["pymdp_validation_fraction"] <= 1.0
         assert 0.0 <= level["latent_top1_accuracy"] <= 1.0
     assert "not empirical mobility findings" in payload["caveat"]
     assert "deterministic sentinel rows" in payload["caveat"]
+
+    # At full density the source rows are the complete sorted fixture. Score
+    # an independent pymdp trace directly, without using state_recovery.
+    inference = load_config(config_path).inference
+    sequence = discretize_observations(parse_waypoint_csv(FIXTURE), inference)
+    model = build_pomdp(
+        sequence,
+        inference.smoothing,
+        inference.model.controls,
+        modalities=DEEP_LATENT_MODALITIES,
+    )
+    count = int(levels[0]["pymdp_validation_rows"])
+    indices = np.linspace(0, len(sequence.observations) - 1, count, dtype=int)
+    trace = run_pymdp_inference(
+        model, sequence, validation_indices=tuple(indices.tolist())
+    ).posterior_states
+    expected = trace[np.arange(count), sequence.spatial_states[indices]].mean()
+    assert levels[0]["pymdp_latent_sentinel_mean_mass_on_true_cell"] == pytest.approx(
+        expected
+    )
+    assert expected != pytest.approx(levels[0]["latent_mean_mass_on_true_cell"])
 
 
 def test_sparsity_is_deterministic_per_seed_and_flips_with_seed(tmp_path) -> None:
