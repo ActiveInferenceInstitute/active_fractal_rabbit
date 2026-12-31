@@ -81,10 +81,10 @@ def test_identity_emission_positive_control_reduces_exactly_to_online_markov() -
 
 
 def test_fair_oracle_stripped_comparison_aif_wins_with_controls() -> None:
-    """The genuine good-feature finding: when neither predictor is handed the true
-    cell, the AIF's soft Bayesian belief beats a hard-argmax Markov, CI-separated.
-    The positive controls must fire (the handicap is real; identity emission
-    collapses it)."""
+    """The AIF's soft belief beats a hard-argmax Markov, CI-separated, and the
+    controls fire (handicapped loss above oracle; identity emission collapses the
+    filter to the oracle). The comparison also reports where the handicap comes
+    from: on this fixture, only from cells that never occur in training."""
     from active_fractal_rabbit.aif_sweep import fair_comparison_on_locked_split
 
     seq = _sequence()
@@ -98,6 +98,41 @@ def test_fair_oracle_stripped_comparison_aif_wins_with_controls() -> None:
     assert r["honest_aif_ci"][1] < r["handicapped_markov_ci"][0]
     # honesty: AIF still loses to the ORACLE-fed baseline (this is not a SOTA win)
     assert r["honest_aif_loss"] > r["oracle_markov_loss"]
+    # the location observation is the cell, so the train-fitted argmax recovers
+    # every training-seen cell exactly; the gap is the unseen-cell steps alone
+    assert r["handicap_differs_on_training_seen_cells"] == 0
+    assert r["handicap_differs_steps"] == 190
+    assert r["cells_unseen_in_training"] == [11, 15]
+    assert r["handicap_source"] == "cells_unseen_in_training_only"
+    assert r["verdict"].startswith("LIMITED:")
+
+
+def test_fair_comparison_has_no_handicap_when_every_cell_is_trained() -> None:
+    """With no holdout-only cell the "handicapped" Markov IS the oracle Markov."""
+    import dataclasses
+
+    import numpy as np
+
+    from active_fractal_rabbit.aif_sweep import fair_comparison_on_locked_split
+    from active_fractal_rabbit.sota_benchmark import lock_traveller_split
+
+    seq = _sequence()
+    cells = np.asarray(seq.spatial_states, dtype=int)
+    split = lock_traveller_split(seq, holdout_fraction=0.4, seed=20260616)
+    holdout = np.asarray(split["is_holdout"], dtype=bool)
+    unseen = np.setdiff1d(np.unique(cells), np.unique(cells[~holdout]))
+    assert unseen.size > 0
+    # fold each holdout-only cell into a cell the training travellers visit
+    target = int(np.unique(cells[~holdout])[0])
+    folded = np.where(np.isin(cells, unseen), target, cells)
+    seq = dataclasses.replace(seq, spatial_states=folded)
+    r = fair_comparison_on_locked_split(seq, smoothing=0.5)
+    assert r["handicap_differs_steps"] == 0
+    assert r["cells_unseen_in_training"] == []
+    assert r["handicap_source"] == "none"
+    assert r["handicapped_markov_loss"] == r["oracle_markov_loss"]
+    assert r["handicap_is_real"] is False
+    assert not r["verdict"].startswith("SUPPORTED")
 
 
 def test_levers_help_monotonically() -> None:

@@ -249,17 +249,28 @@ def fair_comparison_on_locked_split(
     holdout_fraction: float = 0.4,
     seed: int = 20260616,
 ) -> dict[str, object]:
-    """The oracle-stripped comparison: AIF vs Markov when neither is handed the cell.
+    """AIF vs a Markov predictor fed the cell it infers from a train-fitted emission.
 
-    The transparent baselines win on raw loss only because they receive the TRUE
-    previous cell. Here we strip that oracle: a Markov predictor must use the cell
-    it INFERS from the location emission (argmax of P(cell|obs)), the same handicap
-    the AIF filter faces. The AIF instead keeps a full Bayesian belief over cells.
+    The Markov predictor uses the argmax of an emission fitted on the training
+    travellers. The location observation IS the cell field, so that argmax is the
+    true cell for every cell that occurs in training: on those steps the
+    "handicapped" predictor is the oracle predictor. The two differ only on steps
+    whose cell never occurs in training, where the smoothed emission row carries
+    no data and the argmax is an arbitrary fixed cell. The AIF instead keeps a
+    full Bayesian belief over cells.
 
-    Returns the measured losses and a MEASURED verdict on whether the AIF's soft
-    inference beats the hard-argmax Markov under fair conditions, with positive
-    controls proving (a) the handicap is real (handicapped loss > oracle loss) and
-    (b) an identity emission collapses the handicap (handicapped == oracle).
+    This is therefore a comparison of how a hard-argmax and a soft-belief
+    predictor handle cells unseen in training, not a shared
+    emission-identification cost. ``handicap_differs_steps``,
+    ``handicap_differs_on_training_seen_cells``, ``cells_unseen_in_training`` and
+    ``handicap_source`` report which case a run is in, and the verdict is
+    ``SUPPORTED`` only when the inferred cell differs on training-seen cells.
+    The lossy-observation ladder in ``fair_inference`` is the comparison where
+    every predictor pays an identification cost.
+
+    Returns the measured losses and controls: (a) ``handicap_is_real``
+    (handicapped loss > oracle loss) and (b) an identity emission collapses the
+    AIF filter to the oracle.
     """
 
     split = lock_traveller_split(sequence, holdout_fraction=holdout_fraction, seed=seed)
@@ -292,6 +303,20 @@ def fair_comparison_on_locked_split(
     # inferred cell = argmax_s P(s | location obs); built from a sharp train emission
     A = _emission_matrix(loc[train_mask], loc[train_mask], n, n, smoothing)
     inferred = np.argmax(A[loc, :], axis=1)  # P(cell | obs) mode per step
+    seen_in_training = np.zeros(n, dtype=bool)
+    seen_in_training[np.unique(cells[train_mask])] = True
+    differs = inferred != cells
+    differs_steps = int(differs.sum())
+    differs_on_seen = int((differs & seen_in_training[cells]).sum())
+    unseen_cells = sorted(
+        int(c) for c in np.unique(cells) if not seen_in_training[int(c)]
+    )
+    if differs_steps == 0:
+        handicap_source = "none"
+    elif differs_on_seen == 0:
+        handicap_source = "cells_unseen_in_training_only"
+    else:
+        handicap_source = "emission_identification"
 
     oracle_loss, (o_lo, o_hi) = markov_on(
         cells, cells
@@ -337,15 +362,26 @@ def fair_comparison_on_locked_split(
         "honest_aif_ci": [float(aif["loss_ci_low"]), aif_hi],
         "aif_wins_fair_comparison": bool(aif_wins_fair),
         "handicap_is_real": bool(handicapped_loss > oracle_loss),
+        "handicap_differs_steps": differs_steps,
+        "handicap_differs_on_training_seen_cells": differs_on_seen,
+        "cells_unseen_in_training": unseen_cells,
+        "handicap_source": handicap_source,
         "identity_emission_collapses_handicap": bool(
             abs(identity_handicap_loss - oracle_loss) < 1e-9
         ),
         "verdict": (
-            "SUPPORTED: under fair (oracle-stripped) conditions the active-inference filter's "
+            "NOT SUPPORTED on this run: AIF does not beat the handicapped Markov CI-separated"
+            if not aif_wins_fair
+            else "SUPPORTED: under fair (oracle-stripped) conditions the active-inference filter's "
             "soft Bayesian belief beats the hard-argmax Markov predictor, CI-separated. The "
             "transparent baselines lead on raw loss only because they are handed the true cell."
-            if aif_wins_fair
-            else "NOT SUPPORTED on this run: AIF does not beat the handicapped Markov CI-separated"
+            if handicap_source == "emission_identification"
+            else "LIMITED: the active-inference filter beats the hard-argmax Markov predictor, "
+            "CI-separated, but the two Markov predictors differ only on the "
+            f"{differs_steps} step(s) whose cell never occurs in training "
+            f"(cells {unseen_cells}); on every training-seen cell the inferred cell is the "
+            "true cell. This measures the handling of unseen cells, not an "
+            "emission-identification cost."
         ),
         "boundary": "synthetic-only; a fair-comparison advantage, not a SOTA or operational claim",
     }

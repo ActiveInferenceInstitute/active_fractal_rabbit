@@ -198,7 +198,7 @@ The `aif_sweep.py` module scores POMDP configurations on the locked split via `s
 
 The sweep grid explores structural levers (online_adapt, return_boost, precision, modalities) and ranks configurations by loss against the strongest transparent baseline. A configuration is **CI-separated** if its upper CI bound is below the baseline's lower CI bound — a measured verdict. No assertion is made about whether any configuration wins; the verdict is artifact-measured on the synthetic lane. An honest null is explicitly returned if no configuration beats the baseline.
 
-The module also orchestrates the `fair_comparison_on_locked_split()` finding: an oracle-stripped comparison where Markov predictor and AIF predictor both infer the previous cell from emissions (neither receives the true cell), measuring whether AIF's soft Bayesian belief beats a hard-argmax Markov under fair conditions.
+The module also orchestrates the `fair_comparison_on_locked_split()` comparison: a Markov predictor fed the argmax of a train-fitted location emission against the AIF filter's soft belief. The location observation is the cell field, so that argmax is the true cell for every cell seen in training; the two Markov predictors differ only on steps whose cell never occurs in the training travellers. The result reports this directly (`handicap_differs_steps`, `handicap_differs_on_training_seen_cells`, `cells_unseen_in_training`, `handicap_source`) and its verdict reads `SUPPORTED` only when the inferred cell differs on training-seen cells; otherwise it reads `LIMITED` and measures the handling of unseen cells. The lossy-report ladder in `fair_inference` is the comparison in which every predictor pays an identification cost.
 
 ## Calibration and Skill Scores Stay Secondary
 
