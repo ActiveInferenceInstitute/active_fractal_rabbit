@@ -131,6 +131,14 @@ def test_rejects_bad_execution_objective_and_thresholds(tmp_path) -> None:
             )
         )
 
+    with pytest.raises(ValueError, match="spatial_bins must be a positive integer"):
+        load_config(
+            _write(
+                tmp_path / "f_bool",
+                _base().replace("spatial_bins: 2", "spatial_bins: true"),
+            )
+        )
+
     with pytest.raises(ValueError, match="smoothing"):
         load_config(
             _write(tmp_path / "g", _base().replace("smoothing: 0.1", "smoothing: 0"))
