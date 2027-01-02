@@ -389,15 +389,17 @@ def _project_path(project_root: Path, value: Any) -> Path:
 
 
 def _positive_int(raw: Mapping[str, Any], key: str) -> int:
-    value = int(raw.get(key, 0))
-    if value <= 0:
+    value = raw.get(key, 0)
+    # ``int(True)`` is 1. YAML/JSON booleans are not positive integers; the
+    # same ``type is int`` rule is used by the other count checks in this package.
+    if type(value) is not int or value <= 0:
         raise ValueError(f"{key} must be a positive integer")
     return value
 
 
 def _positive_int_default(raw: Mapping[str, Any], key: str, default: int) -> int:
-    value = int(raw.get(key, default))
-    if value <= 0:
+    value = raw.get(key, default)
+    if type(value) is not int or value <= 0:
         raise ValueError(f"{key} must be a positive integer")
     return value
 
